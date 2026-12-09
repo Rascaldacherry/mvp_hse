@@ -18,3 +18,17 @@ $env:DATABASE_URL = 'sqlite:///gifty.sqlite3'
 ```
 
 [Документация базы данных](docs/database/README.md) описывает демонстрационную базу, PostgreSQL, миграции, SQL-отчёты и следующие этапы.
+
+## Посмотреть демо-подборку
+
+После установки зависимостей выполните из корня проекта в PowerShell.
+
+```powershell
+$env:APP_ENV = 'development'
+$env:DATABASE_URL = 'sqlite:///gifty_demo.sqlite3'
+.\.venv\Scripts\python.exe -m flask --app gifty db upgrade
+.\.venv\Scripts\python.exe -m flask --app gifty seed-demo
+.\.venv\Scripts\python.exe -m flask --app gifty run
+```
+
+Откройте [локальную страницу](http://127.0.0.1:5000/). Она показывает идею, снимок параметров подбора и предложения из демонстрационной базы. Для другой базы на главной странице доступны команды подготовки демо.
