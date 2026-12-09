@@ -1,0 +1,36 @@
+import os
+
+from flask import Flask
+from sqlalchemy.engine import make_url
+
+from .extensions import db, migrate
+
+
+def create_app(config=None, *, instance_path=None):
+    app = Flask(__name__, instance_path=instance_path)
+    app.config.from_mapping(
+        APP_ENV=os.getenv("APP_ENV", "production"),
+        SQLALCHEMY_DATABASE_URI=os.getenv("DATABASE_URL"),
+    )
+    if config is not None:
+        app.config.update(config)
+
+    database_uri = app.config["SQLALCHEMY_DATABASE_URI"]
+    if not database_uri and (app.config["APP_ENV"] == "development" or app.testing):
+        database_uri = "sqlite:///gifty.sqlite3"
+    if not database_uri:
+        raise RuntimeError("Set DATABASE_URL before starting Gifty AI.")
+
+    url = make_url(database_uri)
+    if url.drivername in {"postgres", "postgresql"}:
+        url = url.set(drivername="postgresql+psycopg")
+    app.config["SQLALCHEMY_DATABASE_URI"] = url
+
+    # Import the whole metadata before Alembic compares it with the database.
+    from . import models  # noqa: F401
+    from .seed import seed_demo
+
+    db.init_app(app)
+    migrate.init_app(app, db, render_as_batch=url.get_backend_name() == "sqlite")
+    app.cli.add_command(seed_demo)
+    return app
