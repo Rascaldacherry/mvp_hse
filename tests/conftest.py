@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 import pytest
@@ -13,17 +14,29 @@ from gifty.extensions import db
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = str(ROOT / "migrations")
+PYTEST_WORK_DIR = ROOT / ".pytest-work"
 BACKENDS = ["sqlite"]
 if os.getenv("TEST_POSTGRES_URL"):
     BACKENDS.append("postgresql")
 
 
+def pytest_configure():
+    # Create the cache directory with inherited workspace permissions.
+    PYTEST_WORK_DIR.mkdir(exist_ok=True)
+
+
+@pytest.fixture
+def instance_dir():
+    with TemporaryDirectory(prefix="instance-", dir=PYTEST_WORK_DIR) as directory:
+        yield Path(directory)
+
+
 @pytest.fixture(params=BACKENDS)
-def database_app(request, tmp_path):
+def database_app(request, instance_dir):
     if request.param == "sqlite":
         app = create_app({
             "TESTING": True, "SQLALCHEMY_DATABASE_URI": "sqlite:///test.sqlite3",
-        }, instance_path=str(tmp_path))
+        }, instance_path=str(instance_dir))
         with app.app_context():
             try:
                 yield app

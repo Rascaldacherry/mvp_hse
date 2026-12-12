@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Демонстрационная подборка подарков Gifty AI">
+    <title>Gifty AI — подборка подарков</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="{{ url_for('static', filename='preview.css') }}">
+</head>
+<body>
+    <header class="site-header">
+        <div class="shell header-inner">
+            <a class="wordmark" href="{{ url_for('preview.home') }}">
+                <span class="brand-mark" aria-hidden="true">✦</span>
+                <span>Gifty<span class="brand-ai"> AI</span></span>
+            </a>
+            {% if idea %}
+            <nav aria-label="Подборка">
+                <a href="#profile">О получателе</a>
+                <a href="#ideas">Идея подарка</a>
+            </nav>
+            {% endif %}
+            <span class="demo-label"><span aria-hidden="true"></span> Демо-режим</span>
+        </div>
+    </header>
+
+    <main class="shell">
+        {% if idea %}
+        <section class="hero" aria-labelledby="main-title">
+            <div class="hero-copy">
+                <p class="eyebrow">{{ demo_request.occasion or 'Персональная подборка' }}</p>
+                <h1 id="main-title">Подарок для<br> <em>любителя кофе</em></h1>
+                <p>Одна идея и предложения из демо-каталога. В подборке учтены интересы, бюджет и город доставки.</p>
+                <a class="button" href="#ideas">Посмотреть подборку <span aria-hidden="true">↘</span></a>
+            </div>
+            <div class="hero-image">
+                <img src="{{ url_for('static', filename='coffee-preview.jpg') }}"
+                     alt="Фильтр-кофе, завариваемый в стеклянной колбе">
+                {% if idea.category %}
+                <p>{{ idea.category.name }}</p>
+                {% endif %}
+            </div>
+        </section>
+
+        <section class="profile" id="profile" aria-label="Параметры подбора">
+            <dl>
+                <div>
+                    <dt>Интерес</dt>
+                    <dd>{{ interests | map(attribute='name') | join(', ') or 'Не указан' }}</dd>
+                </div>
+                <div>
+                    <dt>Бюджет</dt>
+                    <dd>
+                        {% if demo_request.budget_min is not none and demo_request.budget_max is not none %}
+                            {{ demo_request.budget_min | money(demo_request.currency) }} – {{ demo_request.budget_max | money(demo_request.currency) }}
+                        {% elif demo_request.budget_max is not none %}
+                            До {{ demo_request.budget_max | money(demo_request.currency) }}
+                        {% elif demo_request.budget_min is not none %}
+                            От {{ demo_request.budget_min | money(demo_request.currency) }}
+                        {% else %}
+                            Не указан
+                        {% endif %}
+                    </dd>
+                </div>
+                <div>
+                    <dt>Город доставки</dt>
+                    <dd>{{ demo_request.delivery_city or 'Не указан' }}</dd>
+                </div>
+            </dl>
+        </section>
+
+        <section class="ideas" id="ideas" aria-labelledby="idea-title">
+            <div class="idea-title">
+                <div>
+                    <p class="eyebrow">Идея подарка</p>
+                    <h2 id="idea-title">{{ idea.title }}</h2>
+                    {% if idea.recommendation_reason %}
+                    <p>{{ idea.recommendation_reason }}</p>
+                    {% endif %}
+                </div>
+                {% if idea.overall_score is not none %}
+                <div class="score">
+                    <strong>{{ idea.overall_score }}<span>/100</span></strong>
+                    <span>Совпадение с запросом</span>
+                </div>
+                {% endif %}
+            </div>
+            {% if offers %}
+            <div class="offer-list">
+                {% for recommendation in offers %}
+                {% set offer = recommendation.product_offer %}
+                <article class="offer">
+                    <p class="offer-shop">{{ offer.marketplace.name }}</p>
+                    <h3>{{ offer.product.title }}</h3>
+                    <p class="offer-price">{{ offer.price | money(offer.currency) }}</p>
+                    <details>
+                        <summary>Условия предложения</summary>
+                        <dl>
+                            <div>
+                                <dt>Цена при подборе</dt>
+                                <dd>{{ recommendation.price_at_recommendation | money(recommendation.currency) }}</dd>
+                            </div>
+                            <div>
+                                <dt>Дата доставки при подборе</dt>
+                                <dd>{{ recommendation.delivery_date_at_recommendation.strftime('%d.%m.%Y') if recommendation.delivery_date_at_recommendation else 'Не указана' }}</dd>
+                            </div>
+                        </dl>
+                    </details>
+                </article>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p>В демо-каталоге пока нет предложений для этой идеи.</p>
+            {% endif %}
+        </section>
+        {% else %}
+        <section class="setup" aria-labelledby="setup-title">
+            <p class="eyebrow">Локальный просмотр</p>
+            <h1 id="setup-title">Демо-подборка подарков</h1>
+            <p>Подключите демонстрационную базу, чтобы увидеть идею подарка, цены и условия доставки.</p>
+            <pre><code>$env:APP_ENV = 'development'
+$env:DATABASE_URL = 'sqlite:///gifty_demo.sqlite3'
+.\.venv\Scripts\python.exe -m flask --app gifty db upgrade
+.\.venv\Scripts\python.exe -m flask --app gifty seed-demo
+.\.venv\Scripts\python.exe -m flask --app gifty run</code></pre>
+        </section>
+        {% endif %}
+    </main>
+    <footer class="shell site-footer">
+        <span>Gifty AI · Демонстрационные данные</span>
+        {% if idea %}
+        <a href="https://www.pexels.com/photo/fresh-drip-coffee-with-filter-5745641/">Фото: Ryutaro Tsukata / Pexels</a>
+        {% endif %}
+    </footer>
+</body>
+</html>

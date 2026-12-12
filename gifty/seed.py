@@ -22,18 +22,21 @@ DEMO_EMAIL = "mila@gifty.example"
 DEMO_USERNAME = "demo_mila"
 
 
+def is_demo_database():
+    if current_app.config["APP_ENV"] != "development":
+        return False
+    url = db.engine.url
+    if url.get_backend_name() != "sqlite" or not url.database:
+        return False
+    expected_path = Path(current_app.instance_path).resolve() / "gifty_demo.sqlite3"
+    return Path(url.database).resolve() == expected_path
+
+
 @click.command("seed-demo")
 @with_appcontext
 def seed_demo():
     """Load fictional fixtures into the dedicated development database."""
-    engine_url = db.engine.url
-    expected_path = Path(current_app.instance_path).resolve() / "gifty_demo.sqlite3"
-    if (
-        current_app.config["APP_ENV"] != "development"
-        or engine_url.get_backend_name() != "sqlite"
-        or not engine_url.database
-        or Path(engine_url.database).resolve() != expected_path
-    ):
+    if not is_demo_database():
         raise click.ClickException(
             "Set APP_ENV=development and DATABASE_URL=sqlite:///gifty_demo.sqlite3."
         )
