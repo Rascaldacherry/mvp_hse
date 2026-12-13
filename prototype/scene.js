@@ -56,7 +56,7 @@ const links=new Map()
 const basket=$('.basket')
 basket.onanimationend=()=>basket.classList.remove('moving')
 function highlight(a){
- if(busy)return
+ if(busy||(main.hidden&&a))return
  if(a?.hash==='#cart'&&!reduced)basket.classList.add('moving')
  if(a?.hash==='#wish'&&room.dataset.effect!=='wish'&&performance.now()-pageTurn>1050)pageTurn=performance.now()
  room.dataset.effect=a?.hash.slice(1)||''
@@ -69,13 +69,11 @@ function connect(trigger,a){
  trigger.onfocus=()=>highlight(a)
  trigger.onblur=()=>highlight()
  trigger.onclick=e=>{
-  if(e.ctrlKey||e.metaKey||e.shiftKey)return
+  if(main.hidden||e.ctrlKey||e.metaKey||e.shiftKey)return
   e.preventDefault()
   if(busy)return
   const id=a.hash.slice(1)
   if(a.dataset.photo){q={};step=0}
-  main.hidden=false
-  sheet.hidden=true
   if(trigger!==a)main.scrollLeft=a.offsetLeft-main.clientWidth/2
   choose(false)
   highlight(a)
@@ -120,8 +118,9 @@ for(const [id,label,x,y,w,h] of [...tabs,['quiz','Кому дарим?',53,22,17
 main.scrollLeft=(main.scrollWidth-main.clientWidth)*.31
 main.onpointerdown=()=>$('.hint').hidden=true
 const person=$('#person')
-room.dataset.person=read('gifty-avatar','woman')
+syncProfile()
 function choose(show){
+ show=show&&!state.profile
  options.hidden=!show
  $('#choose').setAttribute('aria-expanded',String(show))
  room.classList.toggle('thinking',show)
@@ -133,6 +132,7 @@ $('#choose').onclick=()=>choose(true)
 person.onfocusout=e=>{if(!person.contains(e.relatedTarget))choose(false)}
 document.addEventListener('pointerdown',e=>{if(!person.contains(e.target))choose(false)})
 options.onclick=e=>{
+ if(state.profile)return
  const value=e.target.dataset.person
  if(!value)return
  choose(false)
@@ -252,6 +252,37 @@ function steam(t){
  }
  ctx.restore()
 }
+// Fixed glass boundaries in the interior illustration's native coordinates.
+const winter=$('.snow').getContext('2d')
+const panes=new Path2D([
+ 'M104 80L143 83L146 58L172 35L195 40V145L102 132Z',
+ 'M205 42Q249 52 286 94V161L204 148Z',
+ 'M296 112Q311 135 318 165L296 162Z',
+ 'M13 180L36 137L89 143V274L0 267V201Z',
+ 'M101 145L194 156V281L100 275Z',
+ 'M204 158L285 169V288L204 281Z',
+ 'M296 171L322 175Q328 227 325 290L296 288Z',
+ 'M0 280L88 285V457L41 460V410L58 384L45 356L0 342Z',
+ 'M100 286L192 293V460H100Z',
+ 'M203 294L284 298V381Q252 410 260 460H203Z',
+ 'M296 299L325 301V358L296 369Z'
+].join(' '))
+const flakes=Array.from({length:155},()=>({
+ x:Math.random()*334,y:Math.random()*466,depth:.3+Math.random()*.7
+}))
+function snowfall(t){
+ winter.clearRect(0,0,334,466)
+ winter.save()
+ winter.clip(panes)
+ winter.fillStyle='#eef7ff'
+ for(const {x,y,depth} of flakes){
+  winter.globalAlpha=.35+.55*depth
+  winter.beginPath()
+  winter.arc(x+8*sin(t*.8+y), (y+t*(12+30*depth))%466,1.65*depth,0,2*PI)
+  winter.fill()
+ }
+ winter.restore()
+}
 function snowGlobe(t){
  const active=room.dataset.effect==='santa'
  glow(1294,225,active?66:34,active?'#ffcd6cba':'#ffd99355')
@@ -272,6 +303,7 @@ function snowGlobe(t){
 function paintRoom(now){
  if(!main.hidden){
  const t=now/1000
+ snowfall(t)
 
  const glance=!reduced&&!busy&&t%15>11&&t%15<12.9&&now-burst>1800
  room.classList.toggle('idle',glance)

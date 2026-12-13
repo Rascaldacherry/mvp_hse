@@ -29,13 +29,27 @@ const tabs=[
  ['ai','Gifty-ИИ',64,51,13,25,'M12 2v4 M5 6h14q3 0 3 4v6q0 4-4 4H6q-4 0-4-4v-6q0-4 3-4 M8 12v2 M16 12v2'],
  ['wish','Вишлисты',18,89,17,14,'M12 21L3 12C-2 4 8 0 12 7C16 0 26 4 21 12Z'],
  ['surprise','Сюрпризы',50,80,16,24,'M10 3Q10 11 2 12Q10 13 10 21Q11 13 18 12Q11 11 10 3 M19 2v6 M16 5h6'],
- ['santa','Тайный Санта',77.4,23.6,5.5,9,'M12 2v20 M3 7l18 10 M3 17L21 7 M9 4l3 3 3-3 M9 20l3-3 3 3']
+ ['santa','Тайный Санта',77.4,23.6,5.5,9,'M12 2v20 M3 7l18 10 M3 17L21 7 M9 4l3 3 3-3 M9 20l3-3 3 3'],
+ ['sellers','Продавцы',72,35,5,8,'M3 9l2-6h14l2 6q0 5-6 2-3 3-6 0-6 3-6-2Z M5 13v8h14v-8 M10 21v-6h4v6']
 ]
-$('nav').innerHTML=[0,4,5,3,6,2,1].map(i=>tabs[i]).map(([id,label,,,,,path])=>`<a href="#${id}"><svg viewBox="0 0 24 24"><path d="${path}"/></svg>${label}</a>`).join('')
+$('nav').innerHTML=[0,4,5,3,6,7,2,1].map(i=>tabs[i]).map(([id,label,,,,,path])=>`<a href="#${id}"><svg viewBox="0 0 24 24"><path d="${path}"/></svg>${label}</a>`).join('')
 const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}}
 const state=read('gifty-room-v1',{cart:[],wish:[],history:[],tokens:10,profile:null})
 const saved=new Set(read('gifty-prototype-saved',[]))
+function avatar(){
+ return (state.profile?.gender || read('gifty-avatar','woman'))==='man'?'man':'woman'
+}
+function syncProfile(){
+ const label=state.profile?'Профиль':'Авторизация'
+ $('nav a[href="#account"]').lastChild.textContent=label
+ $('.spot[href="#account"]')?.setAttribute('aria-label',label)
+ $('#room').dataset.person=avatar()
+ $('#choose').hidden=!!state.profile
+ $('#options').hidden=true
+ $('#choose').setAttribute('aria-expanded','false')
+}
 function persist(){
+ if(state.profile?.email)localStorage.setItem('gifty-profile:'+state.profile.email,JSON.stringify(state.profile))
  localStorage.setItem('gifty-room-v1',JSON.stringify(state))
  localStorage.setItem('gifty-prototype-saved',JSON.stringify([...saved]))
 }
@@ -89,6 +103,16 @@ function quiz(){
  ['Набор для юного художника',3200,[7,0],2,4],['Семейная фотосессия',11500,[0,4],7,0]
 ].forEach(([name,price,tags,days,minAge],i)=>ideas.push({name,price,tags,days,minAge,child:minAge!=null,id:'gift'+i,local:![1,9,10].includes(i)}))
 const find=id=>ideas.find(i=>i.id===id)
+const stores=[
+ ['Тёплый дом',['coffee','light','gift0','gift7']],
+ ['Цвет и форма',['ceramics','sketch','gift3','gift5','gift6','gift8','gift12']],
+ ['Семейный альбом',['walk','gift4','gift11','gift13']]
+]
+function sellers(){
+ const intro=state.profile?.role==='seller'?'Вы вошли как продавец.':state.profile?'':button('Стать продавцом','signupSeller','primary')
+ return ['Продавцы',intro+'<p>Демонстрационные витрины местных магазинов и мастерских.</p>'+
+ stores.map(([name,ids])=>`<details class="store"><summary>${name} · ${ids.length}</summary>${cards(ids.map(find))}</details>`).join('')]
+}
 function cards(list,empty='Здесь пока пусто'){
  return list.length?list.map(i=>`<article><small>${i.local?'Локальный продавец':'Маркетплейс'} · срок в днях — ${i.days}</small><h2>${i.name} · ${price(i.price)}</h2>
  ${i.intro?'<details><summary>'+i.intro+'</summary>'+i.detail+'</details>':''}
@@ -98,9 +122,11 @@ function cards(list,empty='Здесь пока пусто'){
 }
 function account(){
  const p=state.profile
- return [p?'Мой профиль':'Авторизация',(p?`<p>${escapeText(p.name)} · ${escapeText(p.city)}</p>`+button('Выйти','logout'):
+ const gender=`<label>Пол<select name="gender"><option value="woman" ${avatar()==='woman'?'selected':''}>Женский</option><option value="man" ${avatar()==='man'?'selected':''}>Мужской</option></select></label>`
+ const role=`<label>Роль<select name="role"><option value="user">Пользователь</option><option value="seller" ${register==='seller'?'selected':''}>Продавец</option></select></label>`
+ return [p?'Мой профиль':register?'Регистрация':'Авторизация',(p?`<p>${escapeText(p.name)} · ${escapeText(p.city)} · ${p.role==='seller'?'Продавец':'Пользователь'}</p>${gender}<small>Персонаж в комнате меняется автоматически.</small>`+row(button('Выйти','logout')):
  `<p>Демо-вход без проверки личности. Используйте вымышленные данные. Пароль не сохраняется.</p>
- <form autocomplete="off">${register?input('Имя','name','maxlength="40"'):''}${input('Электронная почта','email','type="email"')}${input('Учебный пароль','password','type="password" minlength="6" autocomplete="new-password"')}${input('Город','city','pattern=".*\\S.*"')}${submit(register?'Создать демопрофиль':'Войти')}${button(register?'Уже есть профиль':'Регистрация','register')}</form>`)+
+ <form autocomplete="off">${register?role+input('Имя','name','maxlength="40"')+gender:''}${input('Электронная почта','email','type="email"')}${input('Учебный пароль','password','type="password" minlength="6" autocomplete="new-password"')}${input('Город','city','pattern=".*\\S.*"')}${submit(register?'Создать демопрофиль':'Войти')}${button(register?'Уже есть профиль':'Регистрация','register')}</form>`)+
  row(button('Избранное · '+saved.size,'go:saved')+button('Корзина · '+state.cart.length,'go:cart'))+
  '<p>Демо-токены · '+state.tokens+'</p><h2>История Gifty-ИИ</h2><small>Общая для этого браузера</small>'+state.history.map(h=>'<article>'+escapeText(h.text)+' — '+h.ids.map(id=>find(id).name).join(', ')+'</article>').join('')]
 }
@@ -118,7 +144,7 @@ function santa(){
  '<form><label>Имена участников, по одному в строке<textarea name="names" rows="5" required placeholder="Аня\nПетя\nКатя"></textarea></label>'+submit('Провести жеребьёвку')+'</form>']
 }
 const pages={
- quiz,account,ai:assistant,santa,
+ quiz,account,ai:assistant,santa,sellers,
  catalog:()=>['Каталог идей',button('Подобрать по шагам','go:quiz')+cards(ideas)],
  saved:()=>['Избранное',cards([...saved].map(find).filter(Boolean))+button('Каталог','go:catalog')],
  cart:()=>['Корзина','<p>Только товары локальных продавцов · демо без оплаты</p>'+cards(state.cart.map(find))+'<h2>Итого '+price(state.cart.reduce((n,id)=>n+find(id).price,0))+'</h2>'+button('Выбрать подарки','go:catalog')],
@@ -127,16 +153,19 @@ const pages={
 }
 const page=()=>location.hash.slice(1)
 function render(keep=false){
-
+ syncProfile()
+ const openStores=keep?[...panel.querySelectorAll('.store')].map(el=>el.open):[]
  const id=page()
  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.hash===location.hash))
  const home=!Object.hasOwn(pages,id)
- sheet.hidden=home
- $('main').hidden=!home
+ sheet.classList.toggle('entering',sheet.hidden&&!home)
+ if(sheet.hidden!==home)sheet.hidden=home
+ if($('main').hidden===home)$('main').hidden=!home
  if(home)return
  const y=keep?sheet.scrollTop:0
  const [title,content]=pages[id]()
  panel.innerHTML='<h1 id="heading">'+title+'</h1>'+content
+ panel.querySelectorAll('.store').forEach((el,i)=>el.open=!!openStores[i])
  if(!keep)panel.focus({preventScroll:true})
  sheet.scrollTop=y
 }
@@ -159,6 +188,7 @@ panel.onclick=e=>{
  case 'wish':toggle(state.wish,find(value).name);break
  case 'remove':state.wish.splice(i,1);break
  case 'register':register=!register;break
+ case 'signupSeller':register='seller';location.hash='account';return
  case 'logout':state.profile=null;break
  case 'random':{
  const pool=ideas.filter(v=>v!==randomIdea)
@@ -168,6 +198,13 @@ panel.onclick=e=>{
  }
  persist();render(['save','cart','wish','show','remove'].includes(key))
 }
+panel.onchange=e=>{
+ if(state.profile&&e.target.name==='gender'){
+  state.profile.gender=e.target.value
+  persist()
+  syncProfile()
+ }
+}
 panel.onsubmit=e=>{
  e.preventDefault()
  const data=Object.fromEntries(new FormData(e.target))
@@ -176,7 +213,13 @@ panel.onsubmit=e=>{
  if(step===1){q.age=Number(data.age);q.occasion=data.occasion;step=2}
  else{q.low=0;q.high=Number(data.limit);step=4}
  break
- case 'account':state.profile={name:data.name||data.email.split('@')[0],city:data.city};register=false;break
+ case 'account':{
+ const email=data.email.trim().toLowerCase()
+ const previous=register?null:read('gifty-profile:'+email,null)
+ state.profile={email,name:data.name||previous?.name||email.split('@')[0],city:data.city,
+  role:data.role||previous?.role||'user',gender:data.gender||previous?.gender||avatar()}
+ register=false
+ break}
  case 'wish':if(data.wish.trim()&&!state.wish.includes(data.wish.trim()))state.wish.push(data.wish.trim());break
  case 'ai':{
  const text=data.prompt.trim(),cost=Number(data.mode)
