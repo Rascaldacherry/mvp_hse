@@ -1,6 +1,5 @@
-"use strict";
+﻿"use strict";
 
-const categories = { all: "Все идеи", cozy: "Для дома", hobby: "Творчество", experience: "Впечатления", tech: "Техника" };
 const ideas = [
     { id: "coffee", category: "cozy", name: "Набор для фильтр-кофе", price: 2490, glyph: "◒", theme: "lilac",
       intro: "Воронка, фильтры и кофе для неспешных утренних ритуалов.",
@@ -22,224 +21,178 @@ const ideas = [
       detail: "Предложи получателю выбрать дату и район. Такой подарок подойдёт и одному человеку, и паре." },
 ];
 
-const questions = [
-    { key: "person", label: "Получатель", title: "Кому выбираем подарок?", options: ["Другу или подруге", "Партнёру", "Родным", "Коллеге"] },
-    { key: "occasion", label: "Повод", title: "Какой повод?", options: ["День рождения", "Праздник", "Благодарность", "Без повода"] },
-    { key: "interest", label: "Интересы", title: "Что нравится получателю?", options: ["Уют и кофе", "Рисование", "Новые впечатления", "Гаджеты"] },
-    { key: "budget", label: "Бюджет", title: "Какой бюджет?", options: ["До 2 000 ₽", "До 3 500 ₽", "До 5 000 ₽", "До 7 000 ₽"] },
-];
-
-const screen = document.querySelector("#screen");
-const notice = document.querySelector("#notice");
-const answers = {};
-const saved = new Set(loadSaved());
-const money = amount => new Intl.NumberFormat("ru-RU").format(amount) + "\u00a0₽";
-let step = 0;
-let filter = "all";
-let personalized = false;
-let noticeTimer;
-
-function loadSaved() {
-    try {
-        const items = JSON.parse(localStorage.getItem("gifty-prototype-saved") || "[]");
-        return Array.isArray(items) ? items.filter(id => ideas.some(idea => idea.id === id)) : [];
-    } catch {
-        return [];
-    }
+const $=s=>document.querySelector(s), sheet=$('#page'), panel=$('section')
+const tabs=[
+ ['quiz','Идеи подарков',35,14,19,10,'M3 9h18v4H3z M5 13v8h14v-8 M12 9v12 M12 9C0 8 7 -4 12 9C17 -4 24 8 12 9'],
+ ['account','Авторизация',91,62,15,28,'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21a8 8 0 0 1 16 0'],
+ ['cart','Корзина',9,46,15,17,'M2 4h3l3 12h11l3-9H6 M10 20h-1 M19 20h-1'],
+ ['ai','Gifty-ИИ',64,51,13,25,'M12 2v4 M5 6h14q3 0 3 4v6q0 4-4 4H6q-4 0-4-4v-6q0-4 3-4 M8 12v2 M16 12v2'],
+ ['wish','Вишлисты',18,89,17,14,'M12 21L3 12C-2 4 8 0 12 7C16 0 26 4 21 12Z'],
+ ['surprise','Сюрпризы',50,80,16,24,'M10 3Q10 11 2 12Q10 13 10 21Q11 13 18 12Q11 11 10 3 M19 2v6 M16 5h6'],
+ ['santa','Тайный Санта',77.4,23.6,5.5,9,'M12 2v20 M3 7l18 10 M3 17L21 7 M9 4l3 3 3-3 M9 20l3-3 3 3']
+]
+$('nav').innerHTML=[0,4,5,3,6,2,1].map(i=>tabs[i]).map(([id,label,,,,,path])=>`<a href="#${id}"><svg viewBox="0 0 24 24"><path d="${path}"/></svg>${label}</a>`).join('')
+const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}}
+const state=read('gifty-room-v1',{cart:[],wish:[],history:[],tokens:10,profile:null})
+const saved=new Set(read('gifty-prototype-saved',[]))
+function persist(){
+ localStorage.setItem('gifty-room-v1',JSON.stringify(state))
+ localStorage.setItem('gifty-prototype-saved',JSON.stringify([...saved]))
+}
+const escapeText=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const button=(name,action,cls='')=>`<button type="button" class="${cls}" data-action="${action}">${name}</button>`
+const row=s=>'<div class="row">'+s+'</div>'
+const submit=s=>'<button class="primary">'+s+'</button>'
+const input=(label,name,attr='')=>`<label>${label}<input required name="${name}" ${attr}></label>`
+const people='Маме|Папе|Девушке|Парню|Жене|Мужу|Сестре|Брату|Подруге|Другу|Бабушке|Дедушке|Коллеге|Ребёнку|Учителю|Тёще|Тестю|Свекрови|Начальнику|Другому человеку'.split('|')
+const interests='Для души|Полезное|ЗОЖ|Геймеру|Необычное|Официальное|Забавное|Хобби|Техника'.split('|')
+const budgets=[[0,1000],[1000,2000],[2000,3000],[3000,4000],[4000,5000],[5000,10000],[10001,Infinity]]
+const times=['До 3 дней','3–5 дней','5–7 дней','1–2 недели','Больше двух недель']
+const ranges=()=>q.person===13?[[0,0],[1,3],[4,6],[7,10],[11,14],[15,17]]:[[18,24],[25,34],[35,44],[45,54],[55,64],[65,120]]
+const occasions=()=>['День рождения','Новый год',...([1,3,5,7,9,11,16].includes(q.person)?[]:['8 Марта']),...([0,2,4,6,8,10,15,17].includes(q.person)?[]:['23 Февраля']),'Юбилей','Просто так']
+let q={},step=0,randomIdea,draw=[],revealed=-1,register=false
+const choices=(list,key)=>row(list.map((s,i)=>button(s,key+':'+i,q[key]===i?'on':'')).join(''))
+const price=n=>n.toLocaleString('ru-RU')+' ₽'
+function quiz(){
+ const title=['Кому выбираем подарок?', 'Сколько лет '+people[q.person]?.toLowerCase()+'?', 'Что порадует получателя?', 'Какой бюджет?', 'Когда нужен подарок?', 'Идеи для вас'][step]
+ let body=''
+ if(step===0)body=choices(people,'person')
+ if(step===1){
+ body=choices(ranges().map(([a,b])=>a===0?'До 1 года':a===65?'65 и старше':a+'–'+b),'range')
+ if(q.range!=null){
+ const [a,b]=ranges()[q.range]
+ body+=`<form>${input(a?'Точный возраст, лет':'Возраст, месяцев','age',`type="number" min="${a}" max="${b||11}" value="${q.age??''}"`)}
+ <label>Повод<select name="occasion" required><option value="">Выберите повод</option>${occasions().map(v=>`<option ${q.occasion===v?'selected':''}>${v}</option>`).join('')}</select></label>${submit('Продолжить')}</form>`
+ }}
+ if(step===2)body=choices(interests,'interest')
+ if(step===3)body=choices(['До 1 000 ₽','1 000–2 000 ₽','2 000–3 000 ₽','3 000–4 000 ₽','4 000–5 000 ₽','5 000–10 000 ₽','Больше 10 000 ₽'],'budget')+
+ '<form>'+input('Свой лимит, ₽','limit','type="number" min="1"')+submit('Продолжить')+'</form>'
+ if(step===4)body=choices(times,'time')
+ if(step===5){
+ const matches=ideas.filter(i=>i.price>=q.low&&i.price<=q.high&&i.days<=[3,5,7,14,Infinity][q.time]&&i.child===(q.person===13)&&(!i.child||i.minAge<=(q.range===0?0:q.age)))
+ const rank=i=>Number(i.tags.includes(q.interest))
+ matches.sort((a,b)=>rank(b)-rank(a))
+ body=`<p>${people[q.person]} · ${q.age} ${q.person===13&&q.range===0?'мес.':'г.'} · ${q.occasion} · ${interests[q.interest]} · ${times[q.time]}</p><small>Демо-каталог · фильтр по возрастной группе, цене и сроку. Сначала показываем совпадения по интересам.</small>`+cards(matches,'Нет подходящих товаров. Попробуйте увеличить срок или бюджет.')+button('Начать заново','reset')
+ }
+ return [title,(step<5?`<small>Шаг ${step+1} из 5</small><progress max="5" value="${step+1}"></progress>`:'')+body+row((step?button('← Назад','back'):'')+button('Весь каталог','go:catalog'))]
 }
 
-function saveButton(idea) {
-    const active = saved.has(idea.id);
-    return `<button type="button" class="heart ${active ? "is-saved" : ""}" data-save="${idea.id}"
-        aria-label="Избранное: ${idea.name}" aria-pressed="${active}">${active ? "♥" : "♡"}</button>`;
+
+;[[0,1],[7,4],[8,3],[7,0],[1,8],[4,0]].forEach((tags,i)=>Object.assign(ideas[i],{tags,child:false,days:i===5?5:2,local:i!==2}))
+;[
+ ['Чай с таёжными ягодами',790,[0,5],1],['Бутылка для тренировок',1490,[1,2],2],
+ ['Коврик для мыши с принтом',2190,[3,6],3],['Кожаный ежедневник',3900,[5,1],3],
+ ['Портрет домашнего питомца',7600,[4,6],7],['Курс гончарного дела',12000,[0,7],3],
+ ['Мягкая книжка из ткани',890,[0,6],2,0],['Плед с именной вышивкой',1990,[1,0],3,0],
+ ['Набор деревянных кубиков',2450,[7,6],2,3],['Детский фотоаппарат',3900,[8,7],3,6],
+ ['Игровые наушники',4500,[8,3],2,7],['Мастер-класс по анимации',5800,[7,4],5,7],
+ ['Набор для юного художника',3200,[7,0],2,4],['Семейная фотосессия',11500,[0,4],7,0]
+].forEach(([name,price,tags,days,minAge],i)=>ideas.push({name,price,tags,days,minAge,child:minAge!=null,id:'gift'+i,local:![1,9,10].includes(i)}))
+const find=id=>ideas.find(i=>i.id===id)
+function cards(list,empty='Здесь пока пусто'){
+ return list.length?list.map(i=>`<article><small>${i.local?'Локальный продавец':'Маркетплейс'} · срок в днях — ${i.days}</small><h2>${i.name} · ${price(i.price)}</h2>
+ ${i.intro?'<details><summary>'+i.intro+'</summary>'+i.detail+'</details>':''}
+ ${row(button(saved.has(i.id)?'♥ В избранном':'♡ В избранное','save:'+i.id)+
+ button(state.wish.includes(i.name)?'✓ В вишлисте':'+ В вишлист','wish:'+i.id)+
+ (i.local?button(state.cart.includes(i.id)?'Убрать из корзины':'В корзину','cart:'+i.id,'primary'):''))}</article>`).join(''): '<p>'+empty+'</p>'
 }
-
-function art(idea) {
-    return `<div class="idea-art ${idea.theme}" aria-hidden="true"><span>${idea.glyph}</span></div>`;
+function account(){
+ const p=state.profile
+ return [p?'Мой профиль':'Авторизация',(p?`<p>${escapeText(p.name)} · ${escapeText(p.city)}</p>`+button('Выйти','logout'):
+ `<p>Демо-вход без проверки личности. Используйте вымышленные данные. Пароль не сохраняется.</p>
+ <form autocomplete="off">${register?input('Имя','name','maxlength="40"'):''}${input('Электронная почта','email','type="email"')}${input('Учебный пароль','password','type="password" minlength="6" autocomplete="new-password"')}${input('Город','city','pattern=".*\\S.*"')}${submit(register?'Создать демопрофиль':'Войти')}${button(register?'Уже есть профиль':'Регистрация','register')}</form>`)+
+ row(button('Избранное · '+saved.size,'go:saved')+button('Корзина · '+state.cart.length,'go:cart'))+
+ '<p>Демо-токены · '+state.tokens+'</p><h2>История Gifty-ИИ</h2><small>Общая для этого браузера</small>'+state.history.map(h=>'<article>'+escapeText(h.text)+' — '+h.ids.map(id=>find(id).name).join(', ')+'</article>').join('')]
 }
-
-function cards(items) {
-    return `<div class="cards">${items.map(idea => `
-        <article class="card">
-            <div class="card-art">${art(idea)}${saveButton(idea)}</div>
-            <div class="card-copy">
-                <p class="card-category">${categories[idea.category]}</p>
-                <h3><a href="#idea/${idea.id}">${idea.name}</a></h3>
-                <p class="card-intro">${idea.intro}</p>
-                <div class="card-bottom"><strong>${money(idea.price)}</strong><a href="#idea/${idea.id}" aria-label="Открыть идею «${idea.name}»">↗</a></div>
-            </div>
-        </article>`).join("")}</div>`;
+function assistant(){
+ const last=state.history[0]
+ return ['Gifty-ИИ',`<p>Опишите человека и его увлечения. Например, «Друг любит кофе и рисование».</p>
+ <small>Демо-подбор по ключевым словам. ИИ и соцсети не подключены. Ссылка не открывается и не сохраняется.</small>
+ <form><textarea required name="prompt" placeholder="Кому и что нравится?" maxlength="400"></textarea>
+ <label>Ссылка на профиль (необязательно)<input name="url" type="url" placeholder="https://…"></label>
+ <label>Анализ<select name="mode"><option value="0">Базовый · 2 идеи</option><option value="1" ${state.tokens?'':'disabled'}>Расширенный · 5 идей за 1 демо-токен</option></select></label>
+ ${submit('Подобрать')} · Осталось токенов — ${state.tokens}</form>`+(last?'<h2>Последняя подборка</h2>'+escapeText(last.text)+cards(last.ids.map(find)):'')]
 }
-
-function home() {
-    return `
-        <section class="hero">
-            <div class="hero-copy">
-                <p class="kicker"><span aria-hidden="true">✦</span> Персональный подбор подарков</p>
-                <h1>Подарок, который <em>запомнят.</em></h1>
-                <p class="intro">Расскажи о человеке, поводе и бюджете. Gifty соберёт идеи, которые можно сравнить и сохранить.</p>
-                <div class="actions">
-                    <a class="button primary" href="#quiz">Подобрать подарок <span aria-hidden="true">↗</span></a>
-                    <a class="button secondary" href="#ideas">Смотреть идеи</a>
-                </div>
-            </div>
-            <div class="stage" aria-hidden="true">
-                <div class="stage-grid"></div><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
-                <span class="spark spark-one">✦</span><span class="spark spark-two">✧</span><span class="spark spark-three">✦</span>
-                <div class="gift"><i class="bow"></i><i class="gift-box"></i><i class="gift-lid"></i><i class="ribbon"></i></div>
-                <div class="stage-note note-top"><i>✷</i><div><small>Повод</small><strong>День рождения</strong></div></div>
-                <div class="stage-note note-bottom"><i>₽</i><div><small>Бюджет</small><strong>До 5 000 ₽</strong></div></div>
-            </div>
-        </section>
-        <section class="collection home-collection">
-            <div class="section-title"><h2>С чего начать</h2><a class="text-link" href="#ideas">Все идеи <span aria-hidden="true">↗</span></a></div>
-            ${cards(ideas.slice(0, 3))}
-        </section>`;
+function santa(){
+ return ['Тайный Санта',draw.length?'<p>Передавайте устройство по очереди. Нажмите своё имя, узнайте получателя и скройте его.</p>'+[...draw].sort().map(n=>row(button(escapeText(n),'show:'+draw.indexOf(n))+(revealed===draw.indexOf(n)?' → '+escapeText(draw[(revealed+1)%draw.length])+button('Скрыть','show:-1'):''))).join('')+button('Новая игра','new'):
+ '<form><label>Имена участников, по одному в строке<textarea name="names" rows="5" required placeholder="Аня\nПетя\nКатя"></textarea></label>'+submit('Провести жеребьёвку')+'</form>']
 }
-
-function quiz() {
-    const question = questions[step];
-    return `
-        <section class="quiz">
-            <div class="quiz-aside">
-                <p class="kicker"><span aria-hidden="true">✦</span> Подбор подарка</p>
-                <h2>Начнём с человека</h2>
-                <p>Четыре коротких вопроса, чтобы сузить выбор.</p>
-                <ol>${questions.map((item, index) => `<li ${index === step ? 'aria-current="step"' : ""}>
-                    <span>${index < step ? "✓" : index + 1}</span>${item.label}</li>`).join("")}</ol>
-            </div>
-            <form class="quiz-form">
-                <p class="kicker">Шаг ${step + 1} из ${questions.length}</p>
-                <fieldset>
-                    <legend>${question.title}</legend>
-                    ${question.options.map((value, index) => `<label class="quiz-option">
-                        <input type="radio" name="answer" value="${index}" ${answers[question.key] === index ? "checked" : ""} required>
-                        <span>${value}</span></label>`).join("")}
-                </fieldset>
-                <div class="quiz-actions">
-                    ${step ? '<button type="button" class="button secondary" data-back>Назад</button>' : '<a class="button secondary" href="#home">На главную</a>'}
-                    <button class="button primary" type="submit">${step === questions.length - 1 ? "Показать идеи" : "Далее"} <span aria-hidden="true">→</span></button>
-                </div>
-            </form>
-        </section>`;
+const pages={
+ quiz,account,ai:assistant,santa,
+ catalog:()=>['Каталог идей',button('Подобрать по шагам','go:quiz')+cards(ideas)],
+ saved:()=>['Избранное',cards([...saved].map(find).filter(Boolean))+button('Каталог','go:catalog')],
+ cart:()=>['Корзина','<p>Только товары локальных продавцов · демо без оплаты</p>'+cards(state.cart.map(find))+'<h2>Итого '+price(state.cart.reduce((n,id)=>n+find(id).price,0))+'</h2>'+button('Выбрать подарки','go:catalog')],
+ wish:()=>['Мой вишлист','<form>'+input('Что хочется получить?','wish','maxlength="100"')+submit('Добавить желание')+'</form>'+state.wish.map((n,i)=>'<article>'+escapeText(n)+' '+button('Удалить','remove:'+i)+'</article>').join('')+row(button('Каталог','go:catalog'))],
+ surprise:()=>['Сюрпризы',button('Открыть случайный подарок','random','primary')+(randomIdea?cards([randomIdea]):'')]
 }
+const page=()=>location.hash.slice(1)
+function render(keep=false){
 
-function catalog() {
-    const interests = ["cozy", "hobby", "experience", "tech"];
-    const limit = [2000, 3500, 5000, 7000][answers.budget];
-    const match = idea => Number(idea.category === interests[answers.interest]);
-    const available = personalized
-        ? ideas.filter(idea => idea.price <= limit).sort((a, b) => match(b) - match(a))
-        : ideas;
-    const items = filter === "all" ? available : available.filter(idea => idea.category === filter);
-    return `<section class="collection inner-page">
-        <div class="section-title"><div><p class="kicker">${personalized ? "Результаты подбора" : "Каталог прототипа"}</p>
-        <h1>${personalized ? "Идеи для твоего случая" : "Идеи подарков"}</h1>
-        <p class="intro">${personalized ? questions.map(({ key, options }) => options[answers[key]]).join(" · ") : "Открой карточку, чтобы узнать больше, или сохрани идею на потом."}</p></div>
-        ${personalized ? '<a href="#quiz" class="button secondary">Изменить ответы</a>' : ""}</div>
-        <div class="filters" aria-label="Категории">${Object.entries(categories).map(([key, title]) =>
-            `<button type="button" data-filter="${key}" aria-pressed="${filter === key}">${title}</button>`).join("")}
-            ${personalized ? '<button type="button" data-reset>Сбросить подбор</button>' : ""}</div>
-        ${items.length ? cards(items) : '<div class="empty"><h2>В этой категории пока пусто</h2><p>Выбери другую категорию или измени бюджет.</p></div>'}
-    </section>`;
+ const id=page()
+ document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.hash===location.hash))
+ const home=!Object.hasOwn(pages,id)
+ sheet.hidden=home
+ $('main').hidden=!home
+ if(home)return
+ const y=keep?sheet.scrollTop:0
+ const [title,content]=pages[id]()
+ panel.innerHTML='<h1 id="heading">'+title+'</h1>'+content
+ if(!keep)panel.focus({preventScroll:true})
+ sheet.scrollTop=y
 }
-
-function favorites() {
-    const items = ideas.filter(idea => saved.has(idea.id));
-    return `<section class="collection inner-page">
-        <div class="section-title"><h1>Избранное</h1></div>
-        ${items.length ? cards(items) : `<div class="empty"><div class="empty-mark" aria-hidden="true">♡</div>
-            <h2>Здесь появятся подарки</h2><p>Нажми на сердечко в карточке, чтобы сохранить идею.</p>
-            <a class="button primary" href="#ideas">Посмотреть идеи <span aria-hidden="true">↗</span></a></div>`}
-    </section>`;
+const toggle=(list,v)=>list.includes(v)?list.splice(list.indexOf(v),1):list.push(v)
+panel.onclick=e=>{
+ const action=e.target.closest('[data-action]')?.dataset.action
+ if(!action)return
+ const [key,value]=action.split(':'),i=Number(value)
+ switch(key){
+ case 'go':location.hash=value;return
+ case 'reset':q={};step=0;break
+ case 'back':step--;break
+ case 'person':q={person:i};step=1;break
+ case 'range':q.range=i;delete q.age;break
+ case 'interest':q.interest=i;step=3;break
+ case 'budget':[q.low,q.high]=budgets[i];step=4;break
+ case 'time':q.time=i;step=5;break
+ case 'cart':toggle(state.cart,value);break
+ case 'save':saved.has(value)?saved.delete(value):saved.add(value);break
+ case 'wish':toggle(state.wish,find(value).name);break
+ case 'remove':state.wish.splice(i,1);break
+ case 'register':register=!register;break
+ case 'logout':state.profile=null;break
+ case 'random':{
+ const pool=ideas.filter(v=>v!==randomIdea)
+ randomIdea=pool[Math.floor(Math.random()*pool.length)];break}
+ case 'show':revealed=i;break
+ case 'new':draw=[];revealed=-1;break
+ }
+ persist();render(['save','cart','wish','show','remove'].includes(key))
 }
-
-function details(idea) {
-    return `<section class="detail inner-page">
-        <a class="text-link back-link" href="#ideas">← К идеям</a>
-        <div class="detail-grid">
-            <div class="detail-art">${art(idea)}${saveButton(idea)}</div>
-            <div class="detail-copy">
-                <p class="kicker">${categories[idea.category]}</p><h1>${idea.name}</h1>
-                <p class="intro">${idea.intro}</p><p class="detail-price">Ориентир по цене <strong>${money(idea.price)}</strong></p>
-                <div class="tip"><h2>Как выбрать</h2><p>${idea.detail}</p></div>
-                <a class="button secondary" href="#saved">Открыть избранное <span aria-hidden="true">↗</span></a>
-            </div>
-        </div>
-    </section>`;
+panel.onsubmit=e=>{
+ e.preventDefault()
+ const data=Object.fromEntries(new FormData(e.target))
+ switch(page()){
+ case 'quiz':
+ if(step===1){q.age=Number(data.age);q.occasion=data.occasion;step=2}
+ else{q.low=0;q.high=Number(data.limit);step=4}
+ break
+ case 'account':state.profile={name:data.name||data.email.split('@')[0],city:data.city};register=false;break
+ case 'wish':if(data.wish.trim()&&!state.wish.includes(data.wish.trim()))state.wish.push(data.wish.trim());break
+ case 'ai':{
+ const text=data.prompt.trim(),cost=Number(data.mode)
+ if(!text||cost>state.tokens)return
+ const words=text.toLowerCase().split(/[^а-яёa-z]+/).filter(w=>w.length>2).map(w=>w.slice(0,4))
+ const tags=[/уют|душ/,/полез/,/спорт|зож/,/игр|геймер/,/необыч/,/офиц|коллег/,/юмор/,/рисов|хобби/,/техн|гаджет/]
+ const score=v=>words.filter(w=>(v.name+' '+(v.intro||'')).toLowerCase().includes(w)).length*3+v.tags.filter(t=>tags[t].test(text.toLowerCase())).length
+ const ids=ideas.filter(v=>v.child===/реб[её]н|малыш|детск/i.test(text)).sort((a,b)=>score(b)-score(a)).slice(0,cost?5:2).map(v=>v.id)
+ state.tokens-=cost;state.history.unshift({text,ids});break}
+ case 'santa':{
+ const names=data.names.split('\n').map(s=>s.trim()).filter(Boolean)
+ if(names.length<2||new Set(names).size!==names.length){alert('Нужно минимум два разных имени без повторов');return}
+ for(let i=names.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[names[i],names[j]]=[names[j],names[i]]}
+ draw=names;break}
+ }
+ persist();render()
 }
-
-function render() {
-    const [page, id] = (location.hash.slice(1) || "home").split("/");
-    const idea = page === "idea" && ideas.find(item => item.id === id);
-    const views = { home, quiz, ideas: catalog, saved: favorites };
-    const view = Object.hasOwn(views, page) ? page : "home";
-    screen.innerHTML = idea ? details(idea) : views[view]();
-    for (const link of document.querySelectorAll("[data-nav]")) {
-        if (link.dataset.nav === (idea ? "ideas" : view)) link.setAttribute("aria-current", "page");
-        else link.removeAttribute("aria-current");
-    }
-    const count = document.querySelector(".saved-count");
-    count.textContent = saved.size;
-    count.hidden = !saved.size;
-}
-
-screen.addEventListener("submit", event => {
-    if (!event.target.matches(".quiz-form")) return;
-    event.preventDefault();
-    const question = questions[step];
-    const answer = new FormData(event.target).get("answer");
-    if (answer === null || !question.options[Number(answer)]) return;
-    answers[question.key] = Number(answer);
-    if (step < questions.length - 1) {
-        step += 1;
-        render();
-        screen.focus({ preventScroll: true });
-        return;
-    }
-    personalized = true;
-    filter = "all";
-    step = 0;
-    location.hash = "ideas";
-});
-
-screen.addEventListener("click", event => {
-    const button = event.target.closest("button");
-    if (!button) return;
-    if (button.dataset.save) {
-        const id = button.dataset.save;
-        const remove = saved.has(id);
-        if (remove) saved.delete(id);
-        else saved.add(id);
-        try {
-            localStorage.setItem("gifty-prototype-saved", JSON.stringify([...saved]));
-        } catch {
-            // Selections remain available until reload if storage is disabled.
-        }
-        render();
-        (screen.querySelector(`[data-save="${id}"]`) || screen).focus({ preventScroll: true });
-        notice.textContent = remove ? "Идея убрана из избранного" : "Идея сохранена";
-        clearTimeout(noticeTimer);
-        noticeTimer = setTimeout(() => { notice.textContent = ""; }, 2500);
-    } else if (button.dataset.filter) {
-        filter = button.dataset.filter;
-        render();
-        screen.querySelector(`[data-filter="${filter}"]`).focus({ preventScroll: true });
-    } else if (button.hasAttribute("data-reset")) {
-        personalized = false;
-        filter = "all";
-        render();
-        screen.focus({ preventScroll: true });
-    } else if (button.hasAttribute("data-back")) {
-        step -= 1;
-        render();
-        screen.focus({ preventScroll: true });
-    }
-});
-
-window.addEventListener("hashchange", () => {
-    render();
-    window.scrollTo(0, 0);
-    screen.focus({ preventScroll: true });
-});
-render();
+window.onhashchange=()=>render()
+render()
