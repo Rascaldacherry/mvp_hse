@@ -30,7 +30,7 @@ const tabs=[
  ['wish','Вишлисты',18,89,17,14,'M12 21L3 12C-2 4 8 0 12 7C16 0 26 4 21 12Z'],
  ['surprise','Сюрпризы',50,80,16,24,'M10 3Q10 11 2 12Q10 13 10 21Q11 13 18 12Q11 11 10 3 M19 2v6 M16 5h6'],
  ['santa','Тайный Санта',77.4,23.6,5.5,9,'M12 2v20 M3 7l18 10 M3 17L21 7 M9 4l3 3 3-3 M9 20l3-3 3 3'],
- ['sellers','Продавцы',72,35,5,8,'M3 9l2-6h14l2 6q0 5-6 2-3 3-6 0-6 3-6-2Z M5 13v8h14v-8 M10 21v-6h4v6']
+ ['sellers','Продавцы',86.7,41.8,12,18,'M3 9l2-6h14l2 6q0 5-6 2-3 3-6 0-6 3-6-2Z M5 13v8h14v-8 M10 21v-6h4v6']
 ]
 $('nav').innerHTML=[0,4,5,3,6,7,2,1].map(i=>tabs[i]).map(([id,label,,,,,path])=>`<a href="#${id}"><svg viewBox="0 0 24 24"><path d="${path}"/></svg>${label}</a>`).join('')
 const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}}

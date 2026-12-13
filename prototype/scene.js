@@ -283,6 +283,54 @@ function snowfall(t){
  }
  winter.restore()
 }
+// Trace each stocking independently, keeping the hooks and mantel stationary.
+const stockings=[
+ [104,42,new Path2D('M104 41Q110 41 116 68L112 70L127 141Q130 156 112 167L94 189Q78 204 66 191Q58 181 67 164L77 145L70 93L65 97L58 72Z')],
+ [173,43,new Path2D('M173 42L183 70L178 73L189 132Q190 151 173 161L151 184Q137 192 129 179Q124 170 132 154L140 137L134 97L131 100L126 73Z')],
+ [225,40,new Path2D('M225 39L235 62L232 65L244 121Q245 134 231 141L215 158Q203 169 194 159Q188 152 195 137L200 126L192 84L188 86L184 70Z')]
+]
+const interior=$('#room img')
+const mantel=new Image()
+const brickwork=document.createElement('canvas')
+brickwork.width=300
+brickwork.height=235
+mantel.onload=()=>{
+ const layer=brickwork.getContext('2d')
+ layer.filter='blur(4px)'
+ layer.fillRect(42,35,221,176)
+ layer.filter='none'
+ layer.globalCompositeOperation='source-in'
+ layer.drawImage(mantel,-1300,-280,1672,941)
+ // Keep the original suspension loops anchored to the shelf.
+ for(const [x,y] of stockings){
+  layer.clearRect(x-4,0,8,y)
+ }
+}
+mantel.src='mantel.png'
+let swingStart=0,swingStrength=0,lastSwing=0
+function swayStockings(now){
+ if(reduced||!interior.naturalWidth||!mantel.naturalWidth)return
+ const active=room.dataset.effect==='sellers'
+ if(active&&!swingStrength)swingStart=now
+ const dt=Math.min(48,now-lastSwing)
+ lastSwing=now
+ swingStrength=Math.max(0,Math.min(1,swingStrength+dt/(active?240:-360)))
+ ctx.save()
+ ctx.translate(1300,280)
+ // Reveal the bare bricks behind all three stockings as one continuous surface.
+ ctx.drawImage(brickwork,0,0)
+ stockings.forEach(([x,y,shape],i)=>{
+  const angle=.066*swingStrength*sin((now-swingStart)*.0046-i*.8)
+  ctx.save()
+  ctx.translate(x,y)
+  ctx.rotate(angle)
+  ctx.translate(-x,-y)
+  ctx.clip(shape)
+  ctx.drawImage(interior,-1300,-280,1672,941)
+  ctx.restore()
+ })
+ ctx.restore()
+}
 function snowGlobe(t){
  const active=room.dataset.effect==='santa'
  glow(1294,225,active?66:34,active?'#ffcd6cba':'#ffd99355')
@@ -310,6 +358,7 @@ function paintRoom(now){
  ctx.clearRect(0,0,1672,941)
  if(now>=pageTurn)turnPage(now)
  flames(t)
+ swayStockings(now)
  if(room.dataset.effect!=='ai'){
   glow(1056,508,17+4*sin(t*2),'#82ffffa0')
  }

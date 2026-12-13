@@ -5,7 +5,7 @@ button,input,textarea,select{font:inherit;color:inherit}
 button,a{cursor:pointer;text-decoration:none;color:inherit;transition:color .18s,background-color .18s,scale .18s}
 header,nav,nav a,.row{display:flex;align-items:center;gap:12px}
 header{height:var(--bar);background:var(--cream);padding:0 3vw;gap:1.6vw}
-.logo{font:bold italic 39px Georgia;color:var(--red);letter-spacing:-2px}
+.logo{font:bold italic 39px Georgia;color:var(--red);letter-spacing:-.05em;white-space:nowrap}
 sup{font:18px Georgia;color:#e29231}
 nav{flex:1;justify-content:space-between;overflow:auto;scrollbar-width:none;white-space:nowrap;font-size:clamp(14px,1.12vw,18px);font-weight:600}
 nav a{gap:7px;padding:10px 5px}
@@ -100,6 +100,7 @@ section{outline:none}
 .spot.lit[href="#cart"]::after{top:-42px}
 .spot.lit[href="#wish"]::after{top:-74px;right:4%}
 .spot.lit[href="#ai"]::after{top:-52px}
+.spot.lit[href="#sellers"]::after{top:-40px}
 .spot.lit[href="#santa"]::after{top:-34px}
 .cloud svg{position:absolute;width:100%;height:150%;stroke:none;filter:drop-shadow(0 0 10px #ffeac466);animation:drift 5s ease-in-out infinite}
 .cloud.lit{scale:1.13}
