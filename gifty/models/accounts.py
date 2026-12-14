@@ -25,6 +25,10 @@ class User(Timestamps, db.Model):
     role = db.Column(sa.String(16), nullable=False, server_default="user")
     is_active = db.Column(sa.Boolean, nullable=False, server_default=sa.true())
     email_verified = db.Column(sa.Boolean, nullable=False, server_default=sa.false())
+    challenge = db.Column(sa.String(64))
+    challenge_until = db.Column(UTCDateTime())
+    workspace = db.Column(sa.JSON)
+    workspace_version = db.Column(sa.Integer)
     last_login_at = db.Column(UTCDateTime())
 
     settings = db.relationship(
@@ -53,6 +57,8 @@ class UserSettings(Timestamps, db.Model):
     language = db.Column(sa.String(16), nullable=False, server_default="ru")
     timezone = db.Column(sa.String(64), nullable=False, server_default="Europe/Moscow")
     city = db.Column(sa.String(120))
+    age = db.Column(sa.Integer)
+    gender = db.Column(sa.String(8))
     currency = db.Column(sa.String(3), nullable=False, server_default="RUB")
     email_notifications = db.Column(sa.Boolean, nullable=False, server_default=sa.false())
     reminder_notifications = db.Column(sa.Boolean, nullable=False, server_default=sa.false())

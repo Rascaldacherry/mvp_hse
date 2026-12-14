@@ -16,6 +16,7 @@ class UserSession(db.Model):
         sa.CheckConstraint("ended_at >= started_at", name="duration"),
         sa.Index("ix_user_sessions_user_id_started_at", "user_id", "started_at"),
         sa.Index("ix_user_sessions_started_at", "started_at"),
+        sa.Index("ix_session_token", "token_digest", unique=True),
     )
 
     id = db.Column(sa.Integer, primary_key=True)
@@ -23,6 +24,7 @@ class UserSession(db.Model):
     guest_id = db.Column(sa.String(64), index=True)
     started_at = db.Column(UTCDateTime(), nullable=False, default=utc_now)
     ended_at = db.Column(UTCDateTime())
+    token_digest = db.Column(sa.String(64))
     device_type = db.Column(sa.String(32))
     traffic_source = db.Column(sa.String(80))
     utm_source = db.Column(sa.String(120))
