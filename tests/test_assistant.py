@@ -66,6 +66,19 @@ def assistant(migrated_db, database_app, monkeypatch):
     return app.test_client(), app.extensions["product_search"].providers, replies, requests
 
 
+def test_room_chat_uses_standalone_form_without_duplicate_header(assistant):
+    client, *_ = assistant
+    room = client.get("/").text
+    assert 'id="chat-tab" role="tab" aria-selected="true"' in room
+    assert 'id="quick-tab"' in room
+    standalone = client.get("/assistant").text
+    embedded = client.get("/assistant?embedded=1").text
+    assert 'id="restart"' in standalone and 'id="restart"' not in embedded
+    for page in (standalone, embedded):
+        assert 'id="chat"' in page and 'id="login"' in page
+        assert "Wildberries" in page and "Ozon" in page and "Яндекс Маркет" not in page
+
+
 def test_guest_clarification_real_contract_and_grounding(assistant, migrated_db, database_app):
     client, providers, replies, requests = assistant
     assert client.get("/assistant").status_code == 200

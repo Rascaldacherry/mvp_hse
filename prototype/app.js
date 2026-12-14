@@ -39,6 +39,7 @@ $('nav a[href="#santa"]').insertAdjacentHTML('beforebegin','<a href="#calendar">
 let state,saved,storageKey,authReady=false,authBusy=false
 let localMail=false,accountMode='',notice='',pendingEmail='',writes=Promise.resolve()
 function loadWorkspace(profile){
+ if(state?.profile?.id!==profile?.id)$('#chat-panel iframe').removeAttribute('src')
  if(state?.profile?.id!==profile?.id||state?.profile?.city!==profile?.city){
   resetCheckout()
   const city=cities.find(c=>normalize(c)===normalize(profile?.city||''))
@@ -585,12 +586,37 @@ function account(){
  return ['Мой профиль',`<p>${escapeText(p.name)} · ${escapeText(p.city||'')} · ${p.role==='seller'?'Продавец':'Пользователь'}</p>
  <p>Возраст — ${p.age??'не указан'}</p>${gender}<small>Персонаж в комнате меняется автоматически.</small>${error}`+controls+row(button('Выйти','logout'))+
  row(button('Избранное · '+saved.size,'go:saved')+button('Корзина · '+state.cart.length,'go:cart')+button('Мои заказы','go:orders'))+
- row('<strong>Токены · '+state.tokens+'</strong>'+button('Купить токены','go:tokens','primary')+(p.role==='seller'?button('Кабинет продавца','go:office'):''))+'<h2>История Gifty-ИИ</h2><small>Сохранена в профиле</small>'+state.history.map(h=>'<article>'+escapeText(h.text)+' — '+h.ids.map(find).filter(Boolean).map(i=>i.name).join(', ')+'</article>').join('')]
+ row('<strong>Токены · '+state.tokens+'</strong>'+button('Купить токены','go:tokens','primary')+(p.role==='seller'?button('Кабинет продавца','go:office'):''))+'<h2>История быстрого подбора</h2><small>Сохранена в профиле</small>'+state.history.map(h=>'<article>'+escapeText(h.text)+' — '+h.ids.map(find).filter(Boolean).map(i=>i.name).join(', ')+'</article>').join('')]
 }
+const chatPanel=$('#chat-panel'), chatFrame=chatPanel.querySelector('iframe')
+const aiTabs=[...document.querySelectorAll('#ai-toolbar [role=tab]')]
+function selectAssistantTab(tab){
+ const chat=tab===aiTabs[0]
+ for(const item of aiTabs){
+  item.setAttribute('aria-selected',String(item===tab))
+  item.tabIndex=item===tab?0:-1
+ }
+ chatPanel.hidden=!chat
+ $('#new-chat').hidden=!chat
+ panel.hidden=chat
+ sheet.scrollTop=0
+ if(chat&&!chatFrame.hasAttribute('src'))chatFrame.src='/assistant?embedded=1'
+}
+for(const tab of aiTabs){
+ tab.onclick=()=>selectAssistantTab(tab)
+ tab.onkeydown=e=>{
+  if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return
+  e.preventDefault()
+  const next=e.key==='Home'?aiTabs[0]:e.key==='End'?aiTabs[1]:aiTabs.find(item=>item!==tab)
+  next.focus()
+  selectAssistantTab(next)
+ }
+}
+$('#new-chat').onclick=()=>chatFrame.contentWindow.location.replace('/assistant?embedded=1')
 function assistant(){
  const last=state.history[0]
- return ['Gifty-ИИ',`<p>Опишите человека и его увлечения. Например, «Друг любит кофе и рисование».</p>
- <small>Демо-подбор по ключевым словам. ИИ и соцсети не подключены. Ссылка не открывается и не сохраняется.</small>
+ return [authReady?'Быстрый подбор':'Gifty-ИИ',`<p>Опишите человека и его увлечения. Например, «Друг любит кофе и рисование».</p>
+ <small>Подбор по ключевым словам из каталога идей. Ссылка на профиль не открывается и не сохраняется.</small>
  <form><textarea required name="prompt" placeholder="Кому и что нравится?" maxlength="400"></textarea>
  <label>Ссылка на профиль (необязательно)<input name="url" type="url" placeholder="https://…"></label>
  <label>Анализ<select name="mode"><option value="0">Базовый · 2 идеи</option><option value="1" ${state.tokens?'':'disabled'}>Расширенный · 5 идей за 1 токен</option></select></label>
@@ -608,7 +634,7 @@ const pages={
  ...Object.fromEntries(shops.map(shop=>[shop.id,()=>storefront(shop)])),
  about:()=>['Что мы умеем?',[
   ['Подобрать подарок','Ответьте на пять вопросов о получателе, поводе, интересах, бюджете и сроке.','Пройти подбор','quiz'],
-  ['Подсказать идеи в чате','Расскажите Гифти, что любит человек. Пока помощник ищет совпадения по ключевым словам в демокаталоге.','Поговорить с Гифти','ai'],
+  ['Подсказать идеи в чате',authReady?'Расскажите Гифти, что любит человек. Он уточнит пожелания и поищет подарки на маркетплейсах.':'Подберите идеи по ключевым словам из каталога.','Поговорить с Гифти','ai'],
   ['Сохранить желания','Соберите вишлист из товаров или добавьте свои мечты. Войдите, чтобы видеть список на других устройствах.','Мой вишлист','wish'],
   ['Познакомить с продавцами','Посмотрите витрины местных мастерских и соберите корзину. Можно оформить тестовый заказ.','К продавцам','sellers'],
   ['Удивить квестом','Выберите сюжет и тайники. Гифти составит маршрут до подарка с загадками для телефона или печати.','Выбрать квест','surprise'],
@@ -626,6 +652,11 @@ function render(keep=false){
  syncProfile()
 
  const id=page()
+ const withChat=id==='ai'&&authReady
+ const enteringChat=withChat&&$('#ai-toolbar').hidden
+ $('#ai-toolbar').hidden=!withChat
+ sheet.classList.toggle('gifty-ai',withChat)
+ if(!withChat){chatPanel.hidden=true;panel.hidden=false}
  const inCalendar=id==='calendar'||id.startsWith('holiday-')
  sheet.classList.toggle('market',(id==='surprise'&&currentQuest().mode==='intro')||inCalendar||(id==='quiz'&&step===5)||['cart','checkout','sellers'].includes(id)||id.startsWith('product-')||shops.some(shop=>shop.id===id))
  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.hash===location.hash||(inCalendar&&a.hash==='#calendar')||(a.hash==='#sellers'&&shops.some(shop=>shop.id===id))))
@@ -638,7 +669,17 @@ function render(keep=false){
  const [title,content]=pages[id]()
  panel.innerHTML='<h1 id="heading">'+title+'</h1>'+content
 
- if(!keep)panel.focus({preventScroll:true})
+ if(withChat){
+  panel.id='quick-panel'
+  panel.setAttribute('role','tabpanel')
+  const active=enteringChat?aiTabs[0]:aiTabs.find(tab=>!tab.tabIndex)
+  selectAssistantTab(active)
+  if(!keep)active.focus({preventScroll:true})
+ }else{
+  panel.removeAttribute('id')
+  panel.removeAttribute('role')
+  if(!keep)panel.focus({preventScroll:true})
+ }
  sheet.scrollTop=y
 }
 const toggle=(list,v)=>list.includes(v)?list.splice(list.indexOf(v),1):list.push(v)

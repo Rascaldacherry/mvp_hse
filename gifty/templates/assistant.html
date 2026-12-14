@@ -5,30 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Gifty AI — подобрать подарок</title>
     <link rel="icon" href="data:,">
-    <link rel="stylesheet" href="{{ url_for('static', filename='preview.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='assistant.css') }}">
     <script defer src="{{ url_for('static', filename='assistant.js') }}"></script>
 </head>
-<body>
+{% set embedded = request.args.get('embedded') == '1' %}
+<body{% if embedded %} class="embedded"{% endif %}>
+    {% if not embedded %}
     <header class="site-header">
         <div class="shell header-inner">
-            <a class="wordmark" href="{{ url_for('assistant.chat_page') }}">
-                <span class="brand-mark" aria-hidden="true">✦</span>
-                <span>Gifty<span class="brand-ai"> AI</span></span>
-            </a>
-            <a id="restart" href="{{ url_for('assistant.chat_page') }}">Новый диалог</a>
-            {% if user %}
-            <button type="button" class="outline" id="logout">Выйти</button>
-            {% else %}
-            <button type="button" class="outline" id="login">Войти</button>
-            {% endif %}
+            <a class="wordmark" href="{{ url_for('accounts.room') }}">Gifty AI<sup>✦</sup></a>
+            <a href="{{ url_for('accounts.room') }}#ai">В комнату</a>
+            <a class="outline" id="restart" href="{{ url_for('assistant.chat_page') }}">+ Новый диалог</a>
         </div>
     </header>
+    {% endif %}
     <main>
         <section id="intro">
-            <div class="gift" aria-hidden="true"><span></span></div>
-            <h1>Кого хотите <em>порадовать?</em></h1>
-            <p>Расскажите о человеке, поводе и бюджете. Если чего-то не хватит, я уточню.</p>
+            <div class="mascot" aria-hidden="true"><span>✦</span><span>✦</span></div>
+            <h1>Кого сегодня <em>порадуем?</em></h1>
+            <p>Расскажите, что любит человек, какой у вас повод и бюджет.</p>
         </section>
         <section id="messages" role="log" aria-label="Диалог с Gifty AI" aria-live="polite"></section>
         <form id="chat">
@@ -44,19 +39,30 @@
             <p>В настройках аккаунта отключена ИИ-персонализация. Подбор учитывает только диалог.</p>
             {% endif %}
             <div class="composer">
-                <textarea rows="3" maxlength="4000" required aria-label="Сообщение"
-                          placeholder="Например, папа любит ходить в походы. Что подарить на юбилей до 5 000 ₽?"></textarea>
+                <textarea rows="2" maxlength="4000" required aria-label="Сообщение"
+                          placeholder="Например, папа любит походы. Что подарить ему на юбилей до 5 000 ₽?"></textarea>
                 <div class="actions">
-                    <span>{% for name in marketplaces %}{{ names[name] }}{% if not loop.last %} · {% endif %}{% endfor %}</span>
-                    <button class="send" type="submit" aria-label="Отправить" disabled>↑</button>
+                    <div class="shops" aria-label="Поиск по магазинам">
+                        {% for name in marketplaces %}<span class="{{ name }}">{{ names[name] }}</span>{% endfor %}
+                    </div>
+                    <button class="send" type="submit" aria-label="Отправить" disabled>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+                    </button>
                 </div>
             </div>
             <p id="status" role="status"></p>
         </form>
-        <div id="examples" aria-label="Примеры запросов">
-            <button type="button" class="outline" data-example="У мамы скоро день рождения, она любит выращивать цветы на балконе. Бюджет до 3 000 ₽.">Маме на день рождения</button>
-            <button type="button" class="outline" data-example="Друг переехал в новую квартиру и увлёкся приготовлением кофе. Что подарить на новоселье до 4 000 ₽?">Другу на новоселье</button>
-            <button type="button" class="outline" data-example="Ищу подарок коллеге на Тайного Санту до 1 500 ₽. Знаю, что она любит рисовать.">Тайный Санта</button>
+        <div id="examples" role="group" aria-label="Примеры запросов">
+            <button type="button" class="flowers" data-example="У мамы скоро день рождения, она любит выращивать цветы на балконе. Бюджет до 3 000 ₽."><span>Маме<small>на день рождения</small></span></button>
+            <button type="button" class="coffee" data-example="Друг переехал в новую квартиру и увлёкся приготовлением кофе. Что подарить на новоселье до 4 000 ₽?"><span>Другу<small>на новоселье</small></span></button>
+            <button type="button" class="paint" data-example="Ищу подарок коллеге на Тайного Санту до 1 500 ₽. Знаю, что она любит рисовать."><span>Коллеге<small>на Тайного Санту</small></span></button>
+        </div>
+        <div class="account">
+            {% if user %}
+            <button type="button" id="logout">Выйти из чата</button>
+            {% else %}
+            <button type="button" id="login">Войти в чат</button> для выбора сохранённого получателя
+            {% endif %}
         </div>
     </main>
     <dialog aria-labelledby="login-title">

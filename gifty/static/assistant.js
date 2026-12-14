@@ -13,6 +13,14 @@ const conditions = {wb_wallet: "с WB Кошельком", yandex_pay: "с ка�
 const money = new Intl.NumberFormat("ru-RU", {style: "currency", currency: "RUB", minimumFractionDigits: 0});
 let conversationId;
 
+if (document.body.classList.contains("embedded")) {
+    document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && !dialog.open && window.parent !== window) {
+            window.parent.location.hash = "home";
+        }
+    });
+}
+
 function append(parent, tag, text, className = "") {
     const element = document.createElement(tag);
     element.className = className;
@@ -57,7 +65,7 @@ function renderAnswer(answer) {
         const names = answer.failed_marketplaces.map(name => shops[name]);
         append(block, "small", "Часть запросов завершилась ошибкой (" + names.join(", ") + ").");
     }
-    block.scrollIntoView({block: "nearest"});
+    messages.scrollTop = block.offsetTop - 12;
 }
 
 function updateButton() {
@@ -73,7 +81,7 @@ input.addEventListener("keydown", event => {
 });
 
 document.querySelector("#examples").addEventListener("click", event => {
-    const example = event.target.dataset.example;
+    const example = event.target.closest("[data-example]")?.dataset.example;
     if (example) {
         input.value = example;
         updateButton();
@@ -94,7 +102,7 @@ form.addEventListener("submit", async event => {
     if (profile) profile.disabled = true;
     updateButton();
     statusLine.textContent = "Подбираю подарок. Поиск по магазинам может занять несколько минут…";
-    statusLine.scrollIntoView({block: "nearest"});
+    messages.scrollTop = messages.scrollHeight;
     try {
         const answer = await request("chat", body);
         conversationId = answer.conversation_id;

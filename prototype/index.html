@@ -34,5 +34,22 @@
  <div class="row"><button class="primary" id="sign-in">Войти</button><button id="stay">Остаться гостем</button></div>
 </dialog>
 </main>
-<div id="page" hidden><div class="content"><a href="#home" class="return">← В комнату</a><section tabindex="-1" aria-labelledby="heading"></section></div></div>
+<div id="page" hidden><div class="content">
+ <a href="#home" class="return">← В комнату</a>
+ <div id="ai-toolbar" hidden>
+  <div role="tablist" aria-label="Gifty-ИИ">
+   <button id="chat-tab" role="tab" aria-selected="true" aria-controls="chat-panel">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a9 9 0 0 1-13 8L3 21l1.5-5A9 9 0 1 1 21 11.5Z M8 10h8m-8 4h5"/></svg>Чат
+   </button>
+   <button id="quick-tab" role="tab" aria-selected="false" aria-controls="quick-panel" tabindex="-1">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 2-11 12h8l-1 8 11-13h-8Z"/></svg>Быстрый подбор
+   </button>
+  </div>
+  <button id="new-chat" aria-label="Новый диалог"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Новый диалог</span></button>
+ </div>
+ <div id="chat-panel" role="tabpanel" aria-labelledby="chat-tab" hidden>
+  <iframe title="Чат с Gifty AI"></iframe>
+ </div>
+ <section tabindex="-1" aria-labelledby="heading"></section>
+</div></div>
 </html>

@@ -29,7 +29,6 @@ def create_app(config=None, *, instance_path=None):
     # Import the whole metadata before Alembic compares it with the database.
     from . import models  # noqa: F401
     from .assistant import init_app as init_assistant
-    from .preview import preview
     from .demo_shop import accounts
     from .seed import seed_demo
     from .product_search import init_app as init_product_search
@@ -37,7 +36,6 @@ def create_app(config=None, *, instance_path=None):
     db.init_app(app)
     migrate.init_app(app, db, render_as_batch=url.get_backend_name() == "sqlite")
     app.cli.add_command(seed_demo)
-    app.register_blueprint(preview)
     app.register_blueprint(accounts)
     init_product_search(app)
     init_assistant(app)
