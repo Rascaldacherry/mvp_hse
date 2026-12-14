@@ -24,7 +24,7 @@ const ideas = [
 const $=s=>document.querySelector(s), sheet=$('#page'), panel=$('section')
 const tabs=[
  ['quiz','Идеи подарков',35,14,19,10,'M3 9h18v4H3z M5 13v8h14v-8 M12 9v12 M12 9C0 8 7 -4 12 9C17 -4 24 8 12 9'],
- ['account','Авторизация',91,62,15,28,'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21a8 8 0 0 1 16 0'],
+ ['account','Авторизация',14.3,30.5,10,14,'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21a8 8 0 0 1 16 0'],
  ['cart','Корзина',9,46,15,17,'M2 4h3l3 12h11l3-9H6 M10 20h-1 M19 20h-1'],
  ['ai','Gifty-ИИ',64,51,13,25,'M12 2v4 M5 6h14q3 0 3 4v6q0 4-4 4H6q-4 0-4-4v-6q0-4 3-4 M8 12v2 M16 12v2'],
  ['wish','Вишлисты',18,89,17,14,'M12 21L3 12C-2 4 8 0 12 7C16 0 26 4 21 12Z'],
@@ -34,8 +34,43 @@ const tabs=[
 ]
 $('nav').innerHTML=[0,4,5,3,6,7,2,1].map(i=>tabs[i]).map(([id,label,,,,,path])=>`<a href="#${id}"><svg viewBox="0 0 24 24"><path d="${path}"/></svg>${label}</a>`).join('')
 const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}}
-const state=read('gifty-room-v1',{cart:[],wish:[],history:[],tokens:10,profile:null})
-const saved=new Set(read('gifty-prototype-saved',[]))
+$('nav').insertAdjacentHTML('afterbegin','<a href="#about">Что мы умеем?</a>')
+let state,saved,storageKey,authReady=false,authBusy=false
+function loadWorkspace(profile){
+ storageKey='gifty-local:'+(profile?.id??'guest')
+ const local=read(storageKey,{})
+ state={cart:[],wish:[],history:[],tokens:10,...local,profile}
+ saved=new Set(local.saved||[])
+}
+loadWorkspace(null)
+async function authenticate(action,data){
+ if(authBusy)return
+ authBusy=true
+ const error=$('#authError')
+ if(error)error.textContent=''
+ try{
+  const res=await fetch('/api/'+action,data?{
+   method:'POST',headers:{'Content-Type':'application/json','X-Gifty':'1'},body:JSON.stringify(data)
+  }:{cache:'no-store'})
+  const result=await res.json()
+  if(!res.ok){
+   if(action==='gender'&&res.status===401){loadWorkspace(null);render()}
+   if($('#authError'))$('#authError').textContent=result.error||'Не удалось выполнить запрос.'
+   return
+  }
+  authReady=true
+  loadWorkspace(result.profile)
+  register=false
+  if(page()==='account'||page()==='sellers'||action!=='session')render()
+  else syncProfile()
+ }catch{
+  if(error)error.textContent='Сервер недоступен. Повторите попытку.'
+ }finally{
+  authBusy=false
+  const field=$('section select[name="gender"]')
+  if(field&&state.profile)field.value=avatar()
+ }
+}
 function avatar(){
  return (state.profile?.gender || read('gifty-avatar','woman'))==='man'?'man':'woman'
 }
@@ -49,9 +84,8 @@ function syncProfile(){
  $('#choose').setAttribute('aria-expanded','false')
 }
 function persist(){
- if(state.profile?.email)localStorage.setItem('gifty-profile:'+state.profile.email,JSON.stringify(state.profile))
- localStorage.setItem('gifty-room-v1',JSON.stringify(state))
- localStorage.setItem('gifty-prototype-saved',JSON.stringify([...saved]))
+ const {profile,...local}=state
+ localStorage.setItem(storageKey,JSON.stringify({...local,saved:[...saved]}))
 }
 const escapeText=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const button=(name,action,cls='')=>`<button type="button" class="${cls}" data-action="${action}">${name}</button>`
@@ -122,11 +156,20 @@ function cards(list,empty='Здесь пока пусто'){
 }
 function account(){
  const p=state.profile
+ if(!authReady)return ['Авторизация','<p>Для входа запустите сервер Gifty AI и откройте http://127.0.0.1:8002/.</p><p id="authError" role="alert"></p>'+button('Повторить подключение','retry')]
  const gender=`<label>Пол<select name="gender"><option value="woman" ${avatar()==='woman'?'selected':''}>Женский</option><option value="man" ${avatar()==='man'?'selected':''}>Мужской</option></select></label>`
  const role=`<label>Роль<select name="role"><option value="user">Пользователь</option><option value="seller" ${register==='seller'?'selected':''}>Продавец</option></select></label>`
- return [p?'Мой профиль':register?'Регистрация':'Авторизация',(p?`<p>${escapeText(p.name)} · ${escapeText(p.city)} · ${p.role==='seller'?'Продавец':'Пользователь'}</p>${gender}<small>Персонаж в комнате меняется автоматически.</small>`+row(button('Выйти','logout')):
- `<p>Демо-вход без проверки личности. Используйте вымышленные данные. Пароль не сохраняется.</p>
- <form autocomplete="off">${register?role+input('Имя','name','maxlength="40"')+gender:''}${input('Электронная почта','email','type="email"')}${input('Учебный пароль','password','type="password" minlength="6" autocomplete="new-password"')}${input('Город','city','pattern=".*\\S.*"')}${submit(register?'Создать демопрофиль':'Войти')}${button(register?'Уже есть профиль':'Регистрация','register')}</form>`)+
+ const fields=role+input('Имя','name','maxlength="100" autocomplete="given-name"')+
+  input('Возраст, лет','age','type="number" min="1" max="120"')+gender+
+  input('Город','city','maxlength="120" autocomplete="address-level2"')
+ const error='<p id="authError" role="alert"></p>'
+ if(!p)return [register?'Регистрация':'Авторизация',`<form method="post">
+  ${register?fields:''}
+  ${input('Электронная почта','email','type="email" maxlength="254" autocomplete="username"')}
+  ${input(register?'Пароль (от 12 символов)':'Пароль','password','type="password" maxlength="128" '+(register?'minlength="12" autocomplete="new-password"':'autocomplete="current-password"'))}
+  ${error}${row(submit(register?'Создать аккаунт':'Войти')+button(register?'Уже есть профиль':'Регистрация','register'))}</form>`]
+ return ['Мой профиль',`<p>${escapeText(p.name)} · ${escapeText(p.city||'')} · ${p.role==='seller'?'Продавец':'Пользователь'}</p>
+ <p>Возраст — ${p.age??'не указан'}</p>${gender}<small>Персонаж в комнате меняется автоматически.</small>${error}`+row(button('Выйти','logout'))+
  row(button('Избранное · '+saved.size,'go:saved')+button('Корзина · '+state.cart.length,'go:cart'))+
  '<p>Демо-токены · '+state.tokens+'</p><h2>История Gifty-ИИ</h2><small>Общая для этого браузера</small>'+state.history.map(h=>'<article>'+escapeText(h.text)+' — '+h.ids.map(id=>find(id).name).join(', ')+'</article>').join('')]
 }
@@ -144,6 +187,13 @@ function santa(){
  '<form><label>Имена участников, по одному в строке<textarea name="names" rows="5" required placeholder="Аня\nПетя\nКатя"></textarea></label>'+submit('Провести жеребьёвку')+'</form>']
 }
 const pages={
+ about:()=>['Что мы умеем?',[
+  ['Подобрать подарок','Ответьте на пять вопросов о получателе, поводе, интересах, бюджете и сроке.','Пройти подбор','quiz'],
+  ['Подсказать идеи в чате','Расскажите Гифти, что любит человек. Пока помощник ищет совпадения по ключевым словам в демокаталоге.','Поговорить с Гифти','ai'],
+  ['Сохранить желания','Соберите вишлист из товаров или добавьте свои мечты. Списки сохраняются в этом браузере.','Мой вишлист','wish'],
+  ['Познакомить с продавцами','Посмотрите витрины местных мастерских и соберите корзину. Оплата пока недоступна.','К продавцам','sellers'],
+  ['Устроить праздник','Распределите подарки в Тайном Санте или откройте случайную идею.','Тайный Санта','santa']
+ ].map(([title,text,label,id])=>`<article><h2>${title}</h2><p>${text}</p>${button(label,'go:'+id)}${id==='santa'?button('Сюрприз','go:surprise'):''}</article>`).join('')],
  quiz,account,ai:assistant,santa,sellers,
  catalog:()=>['Каталог идей',button('Подобрать по шагам','go:quiz')+cards(ideas)],
  saved:()=>['Избранное',cards([...saved].map(find).filter(Boolean))+button('Каталог','go:catalog')],
@@ -189,7 +239,8 @@ panel.onclick=e=>{
  case 'remove':state.wish.splice(i,1);break
  case 'register':register=!register;break
  case 'signupSeller':register='seller';location.hash='account';return
- case 'logout':state.profile=null;break
+ case 'retry':return authenticate('session')
+ case 'logout':return authenticate('logout',{})
  case 'random':{
  const pool=ideas.filter(v=>v!==randomIdea)
  randomIdea=pool[Math.floor(Math.random()*pool.length)];break}
@@ -200,9 +251,7 @@ panel.onclick=e=>{
 }
 panel.onchange=e=>{
  if(state.profile&&e.target.name==='gender'){
-  state.profile.gender=e.target.value
-  persist()
-  syncProfile()
+  authenticate('gender',{gender:e.target.value})
  }
 }
 panel.onsubmit=e=>{
@@ -213,13 +262,7 @@ panel.onsubmit=e=>{
  if(step===1){q.age=Number(data.age);q.occasion=data.occasion;step=2}
  else{q.low=0;q.high=Number(data.limit);step=4}
  break
- case 'account':{
- const email=data.email.trim().toLowerCase()
- const previous=register?null:read('gifty-profile:'+email,null)
- state.profile={email,name:data.name||previous?.name||email.split('@')[0],city:data.city,
-  role:data.role||previous?.role||'user',gender:data.gender||previous?.gender||avatar()}
- register=false
- break}
+ case 'account':return authenticate(register?'register':'login',data)
  case 'wish':if(data.wish.trim()&&!state.wish.includes(data.wish.trim()))state.wish.push(data.wish.trim());break
  case 'ai':{
  const text=data.prompt.trim(),cost=Number(data.mode)
@@ -239,3 +282,4 @@ panel.onsubmit=e=>{
 }
 window.onhashchange=()=>render()
 render()
+if(location.protocol!=='file:')authenticate('session')

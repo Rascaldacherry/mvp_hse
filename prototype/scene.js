@@ -54,6 +54,15 @@ function approach(a,duration){
 let pageTurn=-Infinity
 const links=new Map()
 const basket=$('.basket')
+const welcome=$('#welcome')
+welcome.querySelector('.close').onclick=$('#stay').onclick=()=>welcome.close()
+$('#sign-in').onclick=()=>{
+ welcome.close()
+ register=false
+ location.hash='account'
+}
+welcome.onclose=()=>highlight()
+window.addEventListener('hashchange',()=>welcome.close())
 basket.onanimationend=()=>basket.classList.remove('moving')
 function highlight(a){
  if(busy||(main.hidden&&a))return
@@ -73,6 +82,10 @@ function connect(trigger,a){
   e.preventDefault()
   if(busy)return
   const id=a.hash.slice(1)
+  if(trigger===a&&id==='account'&&!state.profile){
+   welcome.showModal()
+   return
+  }
   if(a.dataset.photo){q={};step=0}
   if(trigger!==a)main.scrollLeft=a.offsetLeft-main.clientWidth/2
   choose(false)
@@ -141,7 +154,7 @@ options.onclick=e=>{
  localStorage.setItem('gifty-avatar',JSON.stringify(value))
 }
 document.addEventListener('keydown',e=>{
- if(e.key==='Escape'){stopTravel();choose(false);location.hash='home'}
+ if(e.key==='Escape'&&!welcome.open){stopTravel();choose(false);location.hash='home'}
 })
 const ctx=$('#effects').getContext('2d')
 const {sin,cos,PI}=Math
@@ -152,8 +165,9 @@ function glow(x,y,r,color){
  ctx.fillStyle=g
  ctx.fillRect(x-r,y-r,r*2,r*2)
 }
+const hearth=document.querySelector('.hearth')
 function flames(t){
- const hot=room.dataset.effect==='account'
+ const hot=hearth.matches(':hover')
  const speed=hot?2:1
  glow(1536,580,hot?200:153,'#ff7600aa')
  ctx.save()
@@ -274,6 +288,24 @@ function snowfall(t){
  winter.clearRect(0,0,334,466)
  winter.save()
  winter.clip(panes)
+ if(room.dataset.effect==='account'||welcome.open){
+  winter.save()
+  winter.filter='blur(1px)'
+  winter.lineCap='round'
+  for(const [x,y] of [[266,244],[246,236],[184,296],[238,306]]){
+   for(let i=0;i<24;i++){
+    const h=(i/24+t*.44)%1
+    const drift=v=>x-14*v+sin(v*9-t*3+x)*(1+v*5)
+    winter.strokeStyle='rgba(236,245,255,'+.52*(1-h)+')'
+    winter.lineWidth=2+8*h
+    winter.beginPath()
+    winter.moveTo(drift(h),y-h*57)
+    winter.lineTo(drift(h+.045),y-(h+.045)*57)
+    winter.stroke()
+   }
+  }
+  winter.restore()
+ }
  winter.fillStyle='#eef7ff'
  for(const {x,y,depth} of flakes){
   winter.globalAlpha=.35+.55*depth

@@ -15,9 +15,16 @@
 <div class="art robot-seat"></div><div class="art magic robot-wave"></div><div class="art awake hearth"></div>
 <div class="art magic rug"></div><div class="art parcel"></div><div class="art awake opened"></div>
 <canvas id="effects" width="1672" height="941" aria-hidden="true"></canvas>
+<div class="invitation" aria-hidden="true">Давай вместе придумаем подарок!</div>
 <div id="person"><button id="choose" aria-label="Кто выбирает подарок?" aria-expanded="false"></button>
 <div id="options" hidden><button data-person="man">Я — мужчина</button><button data-person="woman">Я — женщина</button></div></div>
 </div><small class="hint">↔ Листайте комнату</small>
+<dialog id="welcome" aria-labelledby="welcome-title">
+ <button class="close" type="button" aria-label="Закрыть">×</button>
+ <h2 id="welcome-title">Войти в Gifty AI?</h2>
+ <p>Войдите, чтобы выбрать персонажа в профиле. Подбирать подарки можно и без регистрации.</p>
+ <div class="row"><button class="primary" id="sign-in">Войти</button><button id="stay">Остаться гостем</button></div>
+</dialog>
 </main>
 <div id="page" hidden><div class="content"><a href="#home" class="return">← В комнату</a><section tabindex="-1" aria-labelledby="heading"></section></div></div>
 </html>

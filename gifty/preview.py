@@ -24,7 +24,7 @@ def format_money(amount, currency):
     return f"{number}\u00a0{unit}"
 
 
-@preview.get("/")
+@preview.get("/preview/")
 def home():
     if not is_demo_database():
         return render_template("preview.html")

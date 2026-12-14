@@ -53,6 +53,8 @@ class UserSettings(Timestamps, db.Model):
     language = db.Column(sa.String(16), nullable=False, server_default="ru")
     timezone = db.Column(sa.String(64), nullable=False, server_default="Europe/Moscow")
     city = db.Column(sa.String(120))
+    age = db.Column(sa.Integer)
+    gender = db.Column(sa.String(8))
     currency = db.Column(sa.String(3), nullable=False, server_default="RUB")
     email_notifications = db.Column(sa.Boolean, nullable=False, server_default=sa.false())
     reminder_notifications = db.Column(sa.Boolean, nullable=False, server_default=sa.false())
