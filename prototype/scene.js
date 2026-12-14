@@ -114,7 +114,7 @@ function connect(trigger,a){
   },duration)
  }
 }
-for(const [id,label,x,y,w,h] of [...tabs,['quiz','Кому дарим?',53,22,17,31]]){
+for(const [id,label,x,y,w,h] of [...tabs,['about','Что мы умеем?',86.7,41.05,12,16.5],['quiz','Кому дарим?',53,22,17,31]]){
  const photo=label==='Кому дарим?',cloud=id==='quiz'&&!photo
  const a=document.createElement('a')
  a.className=cloud?'spot cloud':'spot'
@@ -154,7 +154,7 @@ options.onclick=e=>{
  localStorage.setItem('gifty-avatar',JSON.stringify(value))
 }
 document.addEventListener('keydown',e=>{
- if(e.key==='Escape'&&!welcome.open){stopTravel();choose(false);location.hash='home'}
+ if(e.key==='Escape'&&!document.querySelector('dialog[open]')){stopTravel();choose(false);location.hash='home'}
 })
 const ctx=$('#effects').getContext('2d')
 const {sin,cos,PI}=Math
@@ -165,9 +165,8 @@ function glow(x,y,r,color){
  ctx.fillStyle=g
  ctx.fillRect(x-r,y-r,r*2,r*2)
 }
-const hearth=document.querySelector('.hearth')
 function flames(t){
- const hot=hearth.matches(':hover')
+ const hot=room.dataset.effect==='account'||welcome.open
  const speed=hot?2:1
  glow(1536,580,hot?200:153,'#ff7600aa')
  ctx.save()
@@ -288,7 +287,7 @@ function snowfall(t){
  winter.clearRect(0,0,334,466)
  winter.save()
  winter.clip(panes)
- if(room.dataset.effect==='account'||welcome.open){
+ if(room.dataset.effect==='sellers'){
   winter.save()
   winter.filter='blur(1px)'
   winter.lineCap='round'
@@ -342,7 +341,7 @@ mantel.src='mantel.png'
 let swingStart=0,swingStrength=0,lastSwing=0
 function swayStockings(now){
  if(reduced||!interior.naturalWidth||!mantel.naturalWidth)return
- const active=room.dataset.effect==='sellers'
+ const active=room.dataset.effect==='about'
  if(active&&!swingStrength)swingStart=now
  const dt=Math.min(48,now-lastSwing)
  lastSwing=now

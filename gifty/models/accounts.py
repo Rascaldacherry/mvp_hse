@@ -25,6 +25,10 @@ class User(Timestamps, db.Model):
     role = db.Column(sa.String(16), nullable=False, server_default="user")
     is_active = db.Column(sa.Boolean, nullable=False, server_default=sa.true())
     email_verified = db.Column(sa.Boolean, nullable=False, server_default=sa.false())
+    challenge = db.Column(sa.String(64))
+    challenge_until = db.Column(UTCDateTime())
+    workspace = db.Column(sa.JSON)
+    workspace_version = db.Column(sa.Integer)
     last_login_at = db.Column(UTCDateTime())
 
     settings = db.relationship(

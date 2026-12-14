@@ -29,7 +29,7 @@ def create_app(config=None, *, instance_path=None):
     # Import the whole metadata before Alembic compares it with the database.
     from . import models  # noqa: F401
     from .preview import preview
-    from .auth import accounts
+    from .demo_shop import accounts
     from .seed import seed_demo
 
     db.init_app(app)

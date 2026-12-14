@@ -10,6 +10,7 @@ from flask import Blueprint, current_app, jsonify, request
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from .account_mail import deliver, local_mail
 from .analytics import EventType, track_event
 from .extensions import db
 from .models import User, UserSession, UserSettings
@@ -43,7 +44,8 @@ def current_session():
 
 def profile(user):
     settings = user.settings
-    return dict(id=user.id, name=user.first_name or user.username, role=user.role,
+    return dict(email=user.email, verified=user.email_verified, workspace=user.workspace,
+                version=user.workspace_version or 0, id=user.id, name=user.first_name or user.username, role=user.role,
                 age=settings and settings.age, city=settings and settings.city,
                 gender=settings and settings.gender)
 
@@ -65,7 +67,7 @@ def prevent_cache(response):
 def session_info():
     record = current_session()
     user = record and record.user
-    return jsonify(profile=profile(user) if user and user.is_active else None)
+    return jsonify(profile=profile(user) if user and user.is_active else None, localMail=local_mail())
 
 
 def throttled():
@@ -81,7 +83,7 @@ def throttled():
     return False
 
 
-@accounts.post("/api/<any(register,login,logout,gender):action>")
+@accounts.post("/api/<any(register,login,logout,gender,edit,password,forgot,reset,send,verify):action>")
 def change_account(action):
     request.max_content_length = 8192
     if not request.is_json or request.headers.get("X-Gifty") != "1":
@@ -96,6 +98,9 @@ def change_account(action):
         response = jsonify(profile=None)
         response.delete_cookie(COOKIE)
         return response
+
+    if action in ("forgot", "reset", "password", "send", "verify", "edit"):
+        return manage(action, data, record)
 
     gender = data.get("gender")
     if action in ("register", "gender") and gender not in ("woman", "man"):
@@ -112,7 +117,7 @@ def change_account(action):
 
     email = data.get("email", "").strip().lower()
     password = data.get("password", "")
-    if len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+    if not valid_email(email):
         return jsonify(error="Проверьте адрес электронной почты."), 400
     if not password.strip() or len(password) > 128:
         return jsonify(error="Проверьте пароль."), 400
@@ -125,10 +130,11 @@ def change_account(action):
             return jsonify(error="Проверьте роль, имя и город."), 400
         if not re.fullmatch("[0-9]{1,3}", age) or not 1 <= int(age) <= 120:
             return jsonify(error="Введите возраст от 1 до 120 лет."), 400
-        if len(password) < 12:
-            return jsonify(error="Нужно минимум 12 символов в пароле."), 400
+        if len(password) < 8:
+            return jsonify(error="Нужно минимум 8 символов в пароле."), 400
         user = User(email=email, username=token_urlsafe(24), first_name=name, role=role,
                     settings=UserSettings(city=city, age=int(age), gender=gender))
+        user.workspace = dict(cart=[], wish=[], saved=[], history=[], tokens=5)
         user.set_password(password)
         db.session.add(user)
         try:
@@ -136,6 +142,7 @@ def change_account(action):
         except IntegrityError:
             db.session.rollback()
             return jsonify(error="Этот адрес уже зарегистрирован. Попробуйте войти."), 409
+        issue_code(user, email, False)
         track_event(EventType.USER_REGISTERED, user_id=user.id)
     else:
         user = db.session.scalar(db.select(User).where(User.email == email))
@@ -151,3 +158,125 @@ def change_account(action):
     response.set_cookie(COOKIE, token, max_age=LIFETIME, httponly=True, samesite="Lax",
                         secure=current_app.config["APP_ENV"] != "development" or request.is_secure)
     return response
+
+
+def valid_email(email):
+    return len(email) <= 254 and re.fullmatch(r"[^@\s<>,;:]+@[^@\s<>,;:]+\.[^@\s<>,;:]+", email)
+
+
+def challenge_key(email, reset, code):
+    return digest(f"{reset}:{email}:{code}")
+
+
+def issue_code(user, email, reset):
+    code = token_urlsafe(16)
+    try:
+        deliver(email, code, reset)
+    except (OSError, KeyError, ValueError):
+        current_app.logger.warning("Account mail unavailable")
+        return False
+    user.challenge = challenge_key(email, reset, code)
+    user.challenge_until = utc_now() + timedelta(minutes=15)
+    return True
+
+
+def manage(action, data, record):
+    public = action in ("forgot", "reset")
+    if not public and (not record or not record.user.is_active):
+        return jsonify(error="Войдите снова."), 401
+    if throttled():
+        return jsonify(error="Повторите через минуту."), 429
+    email = data.get("email", "").strip().lower()
+    user = None if public else record.user
+    if action == "edit":
+        name, city = (data.get(k, "").strip() for k in ("name", "city"))
+        age = data.get("age", "")
+        if not (1 <= len(name) <= 100 and 1 <= len(city) <= 120
+                and re.fullmatch("[0-9]{1,3}", age) and 1 <= int(age) <= 120):
+            return jsonify(error="Проверьте имя, возраст и город."), 400
+        if not user.settings:
+            user.settings = UserSettings()
+        user.first_name, user.settings.city, user.settings.age = name, city, int(age)
+    elif action == "password":
+        if not user.check_password(data.get("current", "")):
+            return jsonify(error="Проверьте текущий пароль."), 400
+    else:
+        if not valid_email(email):
+            return jsonify(error="Проверьте почту."), 400
+        if public:
+            user = db.session.scalar(db.select(User).filter_by(email=email, is_active=True))
+        elif email != user.email and not user.check_password(data.get("current", "")):
+            return jsonify(error="Для смены почты введите текущий пароль."), 400
+        if action in ("forgot", "send"):
+            if user and not issue_code(user, email, public) and not public:
+                return jsonify(error="Не удалось отправить письмо. Повторите позже."), 503
+            db.session.commit()
+            return jsonify(sent=True)
+        key = challenge_key(email, public, data.get("code", "").strip())
+        if not user or not db.session.execute(
+            db.update(User).where(User.id == user.id, User.challenge == key,
+                                  User.challenge_until > utc_now())
+            .values(challenge=None, challenge_until=None)
+            .execution_options(synchronize_session=False)
+        ).rowcount:
+            return jsonify(error="Код неверный или устарел. Запросите новый."), 400
+        user.email_verified = True
+        user.email = email
+
+    if action in ("password", "reset"):
+        password = data.get("password", "")
+        if not password.strip() or not 8 <= len(password) <= 128:
+            db.session.rollback()
+            return jsonify(error="Введите от 8 до 128 символов."), 400
+        user.set_password(password)
+        user.challenge = user.challenge_until = None
+        db.session.execute(db.update(UserSession).where(
+            UserSession.user_id == user.id, UserSession.ended_at.is_(None)
+        ).values(ended_at=utc_now(), token_digest=None))
+        db.session.commit()
+        response = jsonify(profile=None)
+        response.delete_cookie(COOKIE)
+        return response
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify(error="Этот адрес уже используется."), 409
+    return jsonify(profile=profile(user))
+
+
+@accounts.post("/api/workspace")
+def save_workspace():
+    request.max_content_length = 512 * 1024
+    if request.headers.get("X-Gifty") != "1":
+        return jsonify(error="Недопустимый запрос."), 403
+    record = current_session()
+    if not record or not record.user.is_active:
+        return jsonify(error="Войдите снова."), 401
+    data = request.get_json()
+    if not isinstance(data, dict) or data.get("owner") != record.user_id:
+        return jsonify(error="Аккаунт изменился."), 409
+    user = record.user
+    version = user.workspace_version or 0
+    workspace = data.get("workspace")
+    if data.get("version") != version:
+        return jsonify(error="Обновите страницу."), 409
+
+    def strings(values, limit):
+        return isinstance(values, list) and all(isinstance(s, str) and len(s) <= limit for s in values)
+
+    if not (isinstance(workspace, dict)
+            and set(workspace) == {"cart", "wish", "saved", "tokens", "history"}
+            and all(strings(workspace[k], 100) for k in ("cart", "wish", "saved"))
+            and type(workspace["tokens"]) is int and 0 <= workspace["tokens"] <= (user.workspace or {"tokens": 10})["tokens"]
+            and isinstance(workspace["history"], list)
+            and all(isinstance(h, dict) and strings(h.get("ids"), 100)
+                    and strings([h.get("text")], 400) for h in workspace["history"])):
+        return jsonify(error="Проверьте данные."), 400
+    changed = db.session.execute(db.update(User).where(
+        User.id == user.id, User.workspace_version == user.workspace_version
+    ).values(workspace=workspace, workspace_version=version + 1))
+    if not changed.rowcount:
+        return jsonify(error="Обновите страницу."), 409
+    db.session.commit()
+    return jsonify(version=version + 1)
