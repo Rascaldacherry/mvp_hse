@@ -6,7 +6,7 @@ from secrets import token_urlsafe
 from threading import Lock
 from time import monotonic
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify, request, send_from_directory
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -17,7 +17,7 @@ from .models import User, UserSession, UserSettings
 from .types import utc_now
 
 
-accounts = Blueprint("accounts", __name__, static_folder="../prototype", static_url_path="")
+accounts = Blueprint("accounts", __name__)
 COOKIE = "gifty_session"
 LIFETIME = timedelta(days=7)
 dummy_hash = generate_password_hash(token_urlsafe())
@@ -25,7 +25,18 @@ dummy_hash = generate_password_hash(token_urlsafe())
 
 @accounts.get("/")
 def room():
-    return accounts.send_static_file("index.html")
+    return static("index.html")
+
+
+# Keep /api/... out of the prototype's static routes, including disabled development APIs.
+@accounts.get("/<filename>")
+def static(filename):
+    return send_from_directory("../prototype", filename)
+
+
+@accounts.get("/fonts/<path:filename>")
+def fonts(filename):
+    return send_from_directory("../prototype/fonts", filename)
 
 
 def digest(token):

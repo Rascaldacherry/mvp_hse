@@ -3,10 +3,15 @@ import re
 from urllib.parse import urlencode, urlsplit
 
 from ..contracts import ProductResult, ProviderError
-from .common import collect_products, identifier, image_url, rubles_to_minor, text
+from ..ranking import match_terms
+from .common import collect_products, identifier, product_image, rubles_to_minor, text
 
 
 SEARCH_URL = "https://www.ozon.ru/api/composer-api.bx/page/json/v2"
+
+
+def ozon_search_url(query):
+    return "https://www.ozon.ru/search/?" + urlencode({"text": query})
 
 
 class OzonProvider:
@@ -65,10 +70,40 @@ class OzonProvider:
                 original = rubles_to_minor(legacy.get("originalPrice"))
         if not external_id or not title or price is None or price <= 0:
             return None
-        images = (raw.get("tileImage") or {}).get("items") or []
-        image = image_url((images[0].get("image") or {}).get("link")) if images else None
         return ProductResult(
             marketplace="ozon", external_id=external_id, title=title,
             url=f"https://www.ozon.ru/product/{external_id}/",
-            price=price, original_price=original, image_url=image,
+            price=price, original_price=original, image_url=product_image("ozon", raw),
         )
+
+
+def page_item(row):
+    link = urlsplit(text(row.get("url")))
+    if link.netloc or link.scheme:
+        if link.scheme != "https" or link.netloc not in ("www.ozon.ru", "ozon.ru"):
+            return None
+    match = re.fullmatch(r"/product/(?:[^/]*-)?(\d+)/?", link.path)
+    title = text(row.get("title"))
+    price = rubles_to_minor(row.get("price"))
+    if (not match or not title or len(title) > 500 or not price or price > 10**11
+            or "₽" not in row["price"]):
+        return None
+    return ProductResult(
+        marketplace="ozon", external_id=match[1], title=title, price=price,
+        url=f"https://www.ozon.ru/product/{match[1]}/", image_url=product_image("ozon", row),
+        price_condition="ozon_card" if row.get("cardPrice") is True else None,
+    )
+
+
+class SavedOzonPage:
+    def __init__(self, rows):
+        self.items = collect_products(rows, page_item, 100)
+
+    def search_batch(self, filters):
+        results = {}
+        for query in filters.queries:
+            required = match_terms(query)
+            results[query] = [
+                p for p in self.items if required and required <= match_terms(p.title) and filters.in_budget(p.price)
+            ][:filters.limit]
+        return results

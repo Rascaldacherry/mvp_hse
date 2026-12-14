@@ -1,7 +1,7 @@
 import json
 from io import BytesIO
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -108,6 +108,18 @@ def test_bad_json_media_type_and_body_limit(search_app):
     assert not any(provider.calls for provider in providers.values())
 
 
+def test_wb_search_link_on_denial(search_app):
+    app, providers = search_app
+    providers["wb"].error = ProviderError("access_denied")
+    query = "кружка & блюдце"
+    response = app.test_client().post("/api/v1/products/search", json={"queries": [query], "marketplaces": ["wb"]})
+    wb = response.json["results"][0]["marketplaces"]["wb"]
+    assert response.status_code == 502 and wb["products"] == []
+    url = urlsplit(wb["search_links"][0]["url"])
+    assert url.hostname == "www.wildberries.ru" and parse_qs(url.query) == {"search": [query]}
+    assert providers["wb"].calls == [(query, 4)]
+
+
 def test_partial_empty_and_total_failure(search_app, caplog):
     app, providers = search_app
     client = app.test_client()
@@ -170,6 +182,25 @@ def test_ozon_formats_exact_price_and_safe_url(legacy, string_widget):
 def test_ozon_unrecognized_response_is_not_empty_success(payload):
     with pytest.raises(ProviderError, match="invalid_response"):
         OzonProvider(StubTransport(payload)).search("книга", 4)
+
+
+def test_ozon_photos_skip_bad_tiles_and_preserve_cards():
+    item = {"sku": 42, "mainState": [{"text": "Кружка"}, {"price": {"price": "500 ₽"}}]}
+    url = "https://ir.ozone.ru/s3/multimedia/a.jpg"
+    item["tileImage"] = {"items": [None, {"image": "javascript:x"}, {"image": {"link": url}}]}
+    assert OzonProvider.parse_item(item).image_url == url
+    item["tileImage"] = "broken"
+    assert OzonProvider.parse_item(item).image_url is None
+    item["images"] = [{"url": url}]
+    assert OzonProvider.parse_item(item).image_url == url
+
+
+def test_wb_photo_from_json_and_unsafe_domains():
+    raw = {"id": 42, "name": "Кружка", "salePriceU": 100}
+    for unsafe in ("https://wb.ru.evil.test/a", "https://evil.test@wb.ru/a", "http://wb.ru/a"):
+        assert WildberriesProvider.parse_item(dict(raw, image=unsafe)).image_url is None
+    raw["photos"] = ["//basket-01.wbbasket.ru/vol0/part0/42/images/big/1.webp"]
+    assert WildberriesProvider.parse_item(raw).image_url == "https:" + raw["photos"][0]
 
 
 def test_explicit_empty_results():

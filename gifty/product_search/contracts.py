@@ -1,7 +1,8 @@
 from dataclasses import asdict, dataclass
 
 
-MARKETPLACES = ("wb", "ozon")
+DEFAULT_MARKETPLACES = ("wb", "ozon")
+MARKETPLACES = (*DEFAULT_MARKETPLACES, "avito")
 MAX_LIMIT = 20
 MAX_QUERIES = 10
 
@@ -21,6 +22,13 @@ class SearchInput:
     queries: tuple[str, ...]
     marketplaces: tuple[str, ...]
     limit: int
+    city: str | None = None
+    budget_min: int | None = None
+    budget_max: int | None = None
+
+    def in_budget(self, price):
+        return ((self.budget_min is None or price >= self.budget_min * 100)
+                and (self.budget_max is None or price <= self.budget_max * 100))
 
 
 @dataclass(frozen=True)
@@ -48,8 +56,8 @@ class ProductResult:
 def parse_search(payload, default_limit, *, available_marketplaces=MARKETPLACES):
     if not isinstance(payload, dict):
         raise InvalidSearch("Ожидается JSON-объект.")
-    if payload.keys() - {"queries", "marketplaces", "limit"}:
-        raise InvalidSearch("Допустимые поля: queries, marketplaces, limit.")
+    if payload.keys() - {"queries", "marketplaces", "limit", "city", "budget_min", "budget_max"}:
+        raise InvalidSearch("Допустимые поля: queries, marketplaces, limit, city, budget_min, budget_max.")
     queries = payload.get("queries")
     if not isinstance(queries, list) or not 1 <= len(queries) <= MAX_QUERIES:
         raise InvalidSearch(f"queries: от 1 до {MAX_QUERIES} поисковых фраз.")
@@ -63,9 +71,28 @@ def parse_search(payload, default_limit, *, available_marketplaces=MARKETPLACES)
     limit = payload.get("limit", default_limit)
     if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
         raise InvalidSearch(f"limit: целое число от 1 до {MAX_LIMIT} для каждой площадки.")
-    marketplaces = payload.get("marketplaces", list(MARKETPLACES))
+    city, low, high = parse_filters(payload)
+    defaults = MARKETPLACES if city or low is not None or high is not None else DEFAULT_MARKETPLACES
+    marketplaces = payload.get("marketplaces", list(defaults))
     if (not isinstance(marketplaces, list) or not marketplaces
             or any(not isinstance(item, str) or item not in available_marketplaces for item in marketplaces)
             or len(set(marketplaces)) != len(marketplaces)):
         raise InvalidSearch(f"marketplaces: выберите из {', '.join(available_marketplaces)} без повторений.")
-    return SearchInput(tuple(normalized), tuple(marketplaces), limit)
+    return SearchInput(tuple(normalized), tuple(marketplaces), limit, city, low, high)
+
+
+def parse_filters(payload):
+    city = payload.get("city")
+    if "city" in payload:
+        if (not isinstance(city, str) or not city.strip() or len(city) > 80
+                or not any(c.isalpha() for c in city)
+                or any(not c.isalnum() and c not in " .-'’" for c in city)):
+            raise InvalidSearch("city: название города до 80 символов.")
+        city = " ".join(city.split())
+    low, high = payload.get("budget_min"), payload.get("budget_max")
+    for key in ("budget_min", "budget_max"):
+        if key in payload and (type(payload[key]) is not int or not 0 <= payload[key] <= 1_000_000_000):
+            raise InvalidSearch(f"{key}: целое число рублей от 0 до 1 000 000 000.")
+    if low is not None and high is not None and low > high:
+        raise InvalidSearch("budget_min не может превышать budget_max.")
+    return city, low, high

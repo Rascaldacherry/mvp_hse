@@ -1,5 +1,5 @@
 from ..contracts import ProductResult, ProviderError
-from .common import collect_products, identifier, minor_units, rating, text
+from .common import collect_products, identifier, minor_units, product_image, rating, text
 
 
 SEARCH_URL = "https://search.wb.ru/exactmatch/ru/common/v18/search"
@@ -46,6 +46,7 @@ class WildberriesProvider:
         return ProductResult(
             marketplace="wb", external_id=external_id, title=title,
             url=f"https://www.wildberries.ru/catalog/{external_id}/detail.aspx",
+            image_url=product_image("wb", raw),
             price=price, original_price=original, brand=text(raw.get("brand")) or None,
             rating=rating(raw.get("reviewRating", raw.get("rating"))),
             reviews_count=minor_units(raw.get("feedbacks")),

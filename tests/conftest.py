@@ -31,6 +31,13 @@ def instance_dir():
         yield Path(directory)
 
 
+@pytest.fixture(autouse=True)
+def isolate_search_modes(monkeypatch):
+    # A developer's Flask launch settings must never start live searches in tests.
+    for key in ("WB_MODE", "WB_BROWSER_WINDOW", "OZON_MODE", "AVITO_MODE", "GIFT_QUERY_MODE", "PRODUCT_SEARCH_WINDOW"):
+        monkeypatch.delenv(key, raising=False)
+
+
 @pytest.fixture(params=BACKENDS)
 def database_app(request, instance_dir):
     if request.param == "sqlite":

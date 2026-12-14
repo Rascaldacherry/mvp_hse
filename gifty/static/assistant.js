@@ -8,7 +8,7 @@ const messages = document.querySelector("#messages");
 const statusLine = document.querySelector("#status");
 const dialog = document.querySelector("dialog");
 const credentials = document.querySelector("#credentials");
-const shops = {wb: "Wildberries", ozon: "Ozon", yandex: "Яндекс Маркет"};
+const shops = {wb: "Wildberries", ozon: "Ozon", avito: "Авито", yandex: "Яндекс Маркет"};
 const conditions = {wb_wallet: "с WB Кошельком", yandex_pay: "с картой Яндекс Пэй"};
 const money = new Intl.NumberFormat("ru-RU", {style: "currency", currency: "RUB", minimumFractionDigits: 0});
 let conversationId;
