@@ -1,0 +1,132 @@
+{
+  "demo": true,
+  "status": "ok",
+  "limit_per_marketplace": 4,
+  "results": [
+    {
+      "query": "книга",
+      "marketplaces": {
+        "wb": {
+          "status": "ok",
+          "count": 4,
+          "checked_at": "2026-12-13T12:00:00+00:00",
+          "error": null,
+          "products": [
+            {
+              "marketplace": "wb",
+              "external_id": "1001",
+              "title": "Маленький принц",
+              "url": "https://wb.example/product/1001/",
+              "price": 45900,
+              "currency": "RUB",
+              "original_price": null,
+              "brand": null,
+              "image_url": null,
+              "rating": null,
+              "reviews_count": null
+            },
+            {
+              "marketplace": "wb",
+              "external_id": "1002",
+              "title": "Мастер и Маргарита",
+              "url": "https://wb.example/product/1002/",
+              "price": 68900,
+              "currency": "RUB",
+              "original_price": null,
+              "brand": null,
+              "image_url": null,
+              "rating": null,
+              "reviews_count": null
+            },
+            {
+              "marketplace": "wb",
+              "external_id": "1003",
+              "title": "Дюна",
+              "url": "https://wb.example/product/1003/",
+              "price": 109900,
+              "currency": "RUB",
+              "original_price": null,
+              "brand": null,
+              "image_url": null,
+              "rating": null,
+              "reviews_count": null
+            },
+            {
+              "marketplace": "wb",
+              "external_id": "1004",
+              "title": "Пикник на обочине",
+              "url": "https://wb.example/product/1004/",
+              "price": 52900,
+              "currency": "RUB",
+              "original_price": null,
+              "brand": null,
+              "image_url": null,
+              "rating": null,
+              "reviews_count": null
+            }
+          ]
+        },
+        "ozon": {
+          "status": "ok",
+          "count": 4,
+          "checked_at": "2026-12-13T12:00:00+00:00",
+          "error": null,
+          "products": [
+            {
+              "marketplace": "ozon",
+              "external_id": "2001",
+              "title": "Цветы для Элджернона",
+              "url": "https://ozon.example/product/2001/",
+              "price": 61900,
+              "currency": "RUB",
+              "original_price": null,
+              "brand": null,
+              "image_url": null,
+              "rating": null,
+              "reviews_count": null
+            },
+            {
+              "marketplace": "ozon",
+              "external_id": "2002",
+              "title": "Вино из одуванчиков",
+              "url": "https://ozon.example/product/2002/",
+              "price": 48900,
+              "currency": "RUB",
+              "original_price": null,
+              "brand": null,
+              "image_url": null,
+              "rating": null,
+              "reviews_count": null
+            },
+            {
+              "marketplace": "ozon",
+              "external_id": "2003",
+              "title": "Книжный вор",
+              "url": "https://ozon.example/product/2003/",
+              "price": 79900,
+              "currency": "RUB",
+              "original_price": null,
+              "brand": null,
+              "image_url": null,
+              "rating": null,
+              "reviews_count": null
+            },
+            {
+              "marketplace": "ozon",
+              "external_id": "2004",
+              "title": "Понедельник начинается в субботу",
+              "url": "https://ozon.example/product/2004/",
+              "price": 56500,
+              "currency": "RUB",
+              "original_price": null,
+              "brand": null,
+              "image_url": null,
+              "rating": null,
+              "reviews_count": null
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

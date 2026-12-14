@@ -30,9 +30,11 @@ def create_app(config=None, *, instance_path=None):
     from . import models  # noqa: F401
     from .preview import preview
     from .seed import seed_demo
+    from .product_search import init_app as init_product_search
 
     db.init_app(app)
     migrate.init_app(app, db, render_as_batch=url.get_backend_name() == "sqlite")
     app.cli.add_command(seed_demo)
     app.register_blueprint(preview)
+    init_product_search(app)
     return app

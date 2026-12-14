@@ -1,0 +1,46 @@
+import math
+import os
+
+from .contracts import MAX_LIMIT
+from .controller import product_search
+from .providers.ozon import OzonProvider
+from .providers.wb import WildberriesProvider
+from .providers.wb_bhapi import BhapiWildberriesProvider
+from .providers.wb_browser import BrowserWildberriesProvider
+from .service import ProductSearchService
+from .transport import JsonTransport
+
+
+def init_app(app):
+    app.config.setdefault("PRODUCT_SEARCH_LIMIT", os.getenv("PRODUCT_SEARCH_LIMIT", "4"))
+    app.config.setdefault("PRODUCT_SEARCH_TIMEOUT", os.getenv("PRODUCT_SEARCH_TIMEOUT", "10"))
+    app.config.setdefault("WB_DEST", os.getenv("WB_DEST", "-1257786"))
+    app.config.setdefault("OZON_COOKIE", os.getenv("OZON_COOKIE", ""))
+    try:
+        if type(app.config["PRODUCT_SEARCH_LIMIT"]) not in {str, int}:
+            raise ValueError
+        limit = int(app.config["PRODUCT_SEARCH_LIMIT"])
+        timeout = float(app.config["PRODUCT_SEARCH_TIMEOUT"])
+        if not 1 <= limit <= MAX_LIMIT or not math.isfinite(timeout) or not 0 < timeout <= 30:
+            raise ValueError
+    except (ValueError, TypeError):
+        raise RuntimeError("PRODUCT_SEARCH_LIMIT must be 1..20; PRODUCT_SEARCH_TIMEOUT must be >0 and <=30.") from None
+    app.config["PRODUCT_SEARCH_LIMIT"] = limit
+    transport = JsonTransport(timeout=timeout)
+    token = app.config.get("BHAPI_TOKEN", os.getenv("BHAPI_TOKEN", "")).strip()
+    mode = app.config.get("WB_MODE", os.getenv("WB_MODE", "auto"))
+    if mode == "browser":
+        if app.config["APP_ENV"] != "development":
+            raise RuntimeError("WB_MODE=browser requires APP_ENV=development.")
+        wb = BrowserWildberriesProvider(timeout)
+    elif mode == "auto" and token:
+        wb = BhapiWildberriesProvider(transport, token)
+    elif mode in {"auto", "direct"}:
+        wb = WildberriesProvider(transport, dest=app.config["WB_DEST"])
+    else:
+        raise RuntimeError("WB_MODE must be auto, direct or browser.")
+    app.extensions["product_search"] = ProductSearchService({
+        "wb": wb,
+        "ozon": OzonProvider(transport, cookie=app.config["OZON_COOKIE"]),
+    })
+    app.register_blueprint(product_search)
