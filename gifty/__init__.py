@@ -28,6 +28,7 @@ def create_app(config=None, *, instance_path=None):
 
     # Import the whole metadata before Alembic compares it with the database.
     from . import models  # noqa: F401
+    from .assistant import init_app as init_assistant
     from .preview import preview
     from .seed import seed_demo
     from .product_search import init_app as init_product_search
@@ -37,4 +38,5 @@ def create_app(config=None, *, instance_path=None):
     app.cli.add_command(seed_demo)
     app.register_blueprint(preview)
     init_product_search(app)
+    init_assistant(app)
     return app

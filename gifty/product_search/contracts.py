@@ -45,7 +45,7 @@ class ProductResult:
         return fields
 
 
-def parse_search(payload, default_limit):
+def parse_search(payload, default_limit, *, available_marketplaces=MARKETPLACES):
     if not isinstance(payload, dict):
         raise InvalidSearch("Ожидается JSON-объект.")
     if payload.keys() - {"queries", "marketplaces", "limit"}:
@@ -65,7 +65,7 @@ def parse_search(payload, default_limit):
         raise InvalidSearch(f"limit: целое число от 1 до {MAX_LIMIT} для каждой площадки.")
     marketplaces = payload.get("marketplaces", list(MARKETPLACES))
     if (not isinstance(marketplaces, list) or not marketplaces
-            or any(not isinstance(item, str) or item not in MARKETPLACES for item in marketplaces)
+            or any(not isinstance(item, str) or item not in available_marketplaces for item in marketplaces)
             or len(set(marketplaces)) != len(marketplaces)):
-        raise InvalidSearch("marketplaces: wb и/или ozon, без повторений.")
+        raise InvalidSearch(f"marketplaces: выберите из {', '.join(available_marketplaces)} без повторений.")
     return SearchInput(tuple(normalized), tuple(marketplaces), limit)

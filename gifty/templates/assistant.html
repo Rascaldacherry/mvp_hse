@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Gifty AI — подобрать подарок</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="{{ url_for('static', filename='preview.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='assistant.css') }}">
+    <script defer src="{{ url_for('static', filename='assistant.js') }}"></script>
+</head>
+<body>
+    <header class="site-header">
+        <div class="shell header-inner">
+            <a class="wordmark" href="{{ url_for('assistant.chat_page') }}">
+                <span class="brand-mark" aria-hidden="true">✦</span>
+                <span>Gifty<span class="brand-ai"> AI</span></span>
+            </a>
+            <a id="restart" href="{{ url_for('assistant.chat_page') }}">Новый диалог</a>
+            {% if user %}
+            <button type="button" class="outline" id="logout">Выйти</button>
+            {% else %}
+            <button type="button" class="outline" id="login">Войти</button>
+            {% endif %}
+        </div>
+    </header>
+    <main>
+        <section id="intro">
+            <div class="gift" aria-hidden="true"><span></span></div>
+            <h1>Кого хотите <em>порадовать?</em></h1>
+            <p>Расскажите о человеке, поводе и бюджете. Если чего-то не хватит, я уточню.</p>
+        </section>
+        <section id="messages" role="log" aria-label="Диалог с Gifty AI" aria-live="polite"></section>
+        <form id="chat">
+            {% if profiles %}
+            <label for="profile">Получатель</label>
+            <select id="profile">
+                <option value="">Без профиля</option>
+                {% for profile in profiles %}
+                <option value="{{ profile.id }}">{{ profile.name }}</option>
+                {% endfor %}
+            </select>
+            {% elif user and not personalization %}
+            <p>В настройках аккаунта отключена ИИ-персонализация. Подбор учитывает только диалог.</p>
+            {% endif %}
+            <div class="composer">
+                <textarea rows="3" maxlength="4000" required aria-label="Сообщение"
+                          placeholder="Например, папа любит ходить в походы. Что подарить на юбилей до 5 000 ₽?"></textarea>
+                <div class="actions">
+                    <span>{% for name in marketplaces %}{{ names[name] }}{% if not loop.last %} · {% endif %}{% endfor %}</span>
+                    <button class="send" type="submit" aria-label="Отправить" disabled>↑</button>
+                </div>
+            </div>
+            <p id="status" role="status"></p>
+        </form>
+        <div id="examples" aria-label="Примеры запросов">
+            <button type="button" class="outline" data-example="У мамы скоро день рождения, она любит выращивать цветы на балконе. Бюджет до 3 000 ₽.">Маме на день рождения</button>
+            <button type="button" class="outline" data-example="Друг переехал в новую квартиру и увлёкся приготовлением кофе. Что подарить на новоселье до 4 000 ₽?">Другу на новоселье</button>
+            <button type="button" class="outline" data-example="Ищу подарок коллеге на Тайного Санту до 1 500 ₽. Знаю, что она любит рисовать.">Тайный Санта</button>
+        </div>
+    </main>
+    <dialog aria-labelledby="login-title">
+        <form id="credentials">
+            <h2 id="login-title">Вход в Gifty AI</h2>
+            <p>Войдите, чтобы выбрать сохранённый профиль получателя. Начнётся новый диалог.</p>
+            <label>Логин<input name="username" autocomplete="username" required></label>
+            <label>Пароль<input name="password" type="password" autocomplete="current-password" required></label>
+            <p role="alert"></p>
+            <div class="actions">
+                <button class="outline" type="button" id="cancel">Отмена</button>
+                <button class="button" type="submit">Войти</button>
+            </div>
+        </form>
+    </dialog>
+</body>
+</html>

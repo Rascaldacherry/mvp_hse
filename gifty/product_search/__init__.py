@@ -7,6 +7,7 @@ from .providers.ozon import OzonProvider
 from .providers.wb import WildberriesProvider
 from .providers.wb_bhapi import BhapiWildberriesProvider
 from .providers.wb_browser import BrowserWildberriesProvider
+from .providers.yandex import YandexMarketProvider
 from .service import ProductSearchService
 from .transport import JsonTransport
 
@@ -39,8 +40,12 @@ def init_app(app):
         wb = WildberriesProvider(transport, dest=app.config["WB_DEST"])
     else:
         raise RuntimeError("WB_MODE must be auto, direct or browser.")
-    app.extensions["product_search"] = ProductSearchService({
+    providers = {
         "wb": wb,
         "ozon": OzonProvider(transport, cookie=app.config["OZON_COOKIE"]),
-    })
+    }
+    yandex_token = app.config.get("YANDEX_MARKET_BHAPI_TOKEN", os.getenv("YANDEX_MARKET_BHAPI_TOKEN", "")).strip()
+    if yandex_token:
+        providers["yandex"] = YandexMarketProvider(transport, yandex_token)
+    app.extensions["product_search"] = ProductSearchService(providers)
     app.register_blueprint(product_search)

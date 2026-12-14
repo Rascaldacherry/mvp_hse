@@ -293,3 +293,45 @@ def test_invalid_server_configuration_fails_clearly(instance_dir, config):
     with pytest.raises(RuntimeError, match="PRODUCT_SEARCH_LIMIT"):
         create_app({"TESTING": True, "SQLALCHEMY_DATABASE_URI": "sqlite://", **config},
                    instance_path=str(instance_dir))
+
+
+def test_yandex_is_opt_in_and_preserves_offer_context(monkeypatch):
+    config = {"TESTING": True, "SQLALCHEMY_DATABASE_URI": "sqlite://",
+              "BHAPI_TOKEN": "wb-only", "YANDEX_MARKET_BHAPI_TOKEN": ""}
+    payload = {"queries": ["кофе"], "marketplaces": ["yandex"]}
+    client = create_app(config).test_client()
+    assert client.post("/api/v1/products/search", json=payload).status_code == 400
+    app = create_app(dict(config, YANDEX_MARKET_BHAPI_TOKEN="test-yandex"))
+    url = "https://market.yandex.ru/card/coffee/0123?do-waremd5=offer123"
+    card = {"item_id": "0123", "title": "Кофе", "product_url": url, "price": 510.45,
+            "currency": "RUB", "price_type": "yandex_pay", "rating": 4.7}
+    data = {"query": "кофе", "items": [dict(card, product_url="https://other.example/card/coffee/0123"),
+                                     dict(card, currency=None), dict(card, price=None), card, card]}
+
+    def post(self, endpoint, body, headers):
+        assert endpoint == "https://bhapi.ru/yamarket/api/v1/search"
+        assert headers == {"X-API-Token": "test-yandex"}
+        assert body == {"query": "кофе", "page": 1, "include_filters": False}
+        return {"status": "ok", "data": data}
+
+    monkeypatch.setattr(JsonTransport, "post", post)
+    client = app.test_client()
+    result = client.post("/api/v1/products/search", json=payload).json
+    products = result["results"][0]["marketplaces"]["yandex"]["products"]
+    assert len(products) == 1 and products[0]["external_id"] == "0123"
+    assert products[0]["price"] == 51045 and products[0]["url"] == url
+    assert products[0]["price_condition"] == "yandex_pay" and products[0]["rating"] == 4.7
+    assert products[0]["reviews_count"] is None
+    data["items"] = []
+    assert client.post("/api/v1/products/search", json=payload).status_code == 502
+    data["pagination"] = {"total": 0}
+    empty = client.post("/api/v1/products/search", json=payload).json
+    assert empty["results"][0]["marketplaces"]["yandex"]["status"] == "empty"
+
+    def no_network(self, query, limit):
+        return []
+
+    for name in ("wb", "ozon"):
+        monkeypatch.setattr(type(app.extensions["product_search"].providers[name]), "search", no_network)
+    default = client.post("/api/v1/products/search", json={"queries": ["кофе"]}).json
+    assert set(default["results"][0]["marketplaces"]) == {"wb", "ozon"}

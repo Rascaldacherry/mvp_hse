@@ -9,6 +9,7 @@ logger = logging.getLogger(__name__)
 ERROR_MESSAGES = {
     "browser_unavailable": "Ошибка Chrome. Проверьте установку Chrome и requirements-wb.txt.",
     "bhapi_access_denied": "BHAPI отклонил запрос. Проверьте токен и доступ к поиску WB.",
+    "yandex_access_denied": "BHAPI отклонил запрос к Яндекс Маркету.",
     "access_denied": "Маркетплейс отклонил запрос; возможна антибот-защита.",
     "rate_limited": "Маркетплейс ограничил частоту запросов.",
     "timeout": "Маркетплейс не ответил за отведённое время.",

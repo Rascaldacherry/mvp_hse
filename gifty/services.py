@@ -40,6 +40,29 @@ def get_owned(model, record_id, **actor):
     return record
 
 
+def recipient_snapshot(recipient):
+    settings = recipient.user.settings
+    return {
+        "version": 1,
+        "age_category": recipient.age_category,
+        "relationship_type": recipient.relationship_type,
+        "city": recipient.city,
+        "preferred_budget_min": recipient.preferred_budget_min,
+        "preferred_budget_max": recipient.preferred_budget_max,
+        "preferred_budget_currency": settings.currency if settings else "RUB",
+        "interests": [
+            {"name": link.interest.name, "category": link.interest.category,
+             "weight": link.weight, "confidence": link.confidence, "is_confirmed": link.is_confirmed}
+            for link in sorted(recipient.interests, key=lambda link: link.interest_id)
+        ],
+        "preferences": [
+            {"type": preference.preference_type, "value": preference.value,
+             "is_positive": preference.is_positive}
+            for preference in sorted(recipient.preferences, key=lambda preference: preference.id)
+        ],
+    }
+
+
 def create_gift_request(
     *, user_id=None, guest_session_id=None, recipient_id=None, conversation_id=None,
     structured_requirements=None, **fields,
@@ -57,26 +80,7 @@ def create_gift_request(
     requirements.pop("recipient_snapshot", None)
     if recipient_id is not None:
         recipient = get_owned(Recipient, recipient_id, user_id=user_id)
-        settings = recipient.user.settings
-        requirements["recipient_snapshot"] = {
-            "version": 1,
-            "age_category": recipient.age_category,
-            "relationship_type": recipient.relationship_type,
-            "city": recipient.city,
-            "preferred_budget_min": recipient.preferred_budget_min,
-            "preferred_budget_max": recipient.preferred_budget_max,
-            "preferred_budget_currency": settings.currency if settings else "RUB",
-            "interests": [
-                {"name": link.interest.name, "category": link.interest.category,
-                 "weight": link.weight, "confidence": link.confidence, "is_confirmed": link.is_confirmed}
-                for link in sorted(recipient.interests, key=lambda link: link.interest_id)
-            ],
-            "preferences": [
-                {"type": preference.preference_type, "value": preference.value,
-                 "is_positive": preference.is_positive}
-                for preference in sorted(recipient.preferences, key=lambda preference: preference.id)
-            ],
-        }
+        requirements["recipient_snapshot"] = recipient_snapshot(recipient)
     request = GiftRequest(
         user_id=user_id, guest_session_id=guest_session_id,
         recipient_id=recipient_id, conversation_id=conversation_id,
