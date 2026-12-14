@@ -1,0 +1,137 @@
+"use strict";
+
+const form = document.querySelector("#chat");
+const input = form.querySelector("textarea");
+const send = form.querySelector(".send");
+const profile = document.querySelector("#profile");
+const messages = document.querySelector("#messages");
+const statusLine = document.querySelector("#status");
+const dialog = document.querySelector("dialog");
+const credentials = document.querySelector("#credentials");
+const shops = {wb: "Wildberries", ozon: "Ozon", yandex: "Яндекс Маркет"};
+const conditions = {wb_wallet: "с WB Кошельком", yandex_pay: "с картой Яндекс Пэй"};
+const money = new Intl.NumberFormat("ru-RU", {style: "currency", currency: "RUB", minimumFractionDigits: 0});
+let conversationId;
+
+function append(parent, tag, text, className = "") {
+    const element = document.createElement(tag);
+    element.className = className;
+    element.textContent = text;
+    parent.append(element);
+    return element;
+}
+
+async function request(path, body, method = "POST") {
+    const response = await fetch("/api/v1/assistant/" + path, {
+        method, headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+    });
+    const data = await response.json();
+    if (!response.ok) {
+        throw new Error(data.error?.message || data.message || "Не удалось выполнить запрос.");
+    }
+    return data;
+}
+
+function renderPick(parent, {product, reason}) {
+    const card = append(parent, "article", "", "offer");
+    const details = [shops[product.marketplace]];
+    if (product.rating != null) details.push("★ " + product.rating);
+    if (product.reviews_count != null) details.push("Отзывов " + product.reviews_count);
+    append(card, "p", details.join(" · "), "offer-shop");
+    append(card, "h3", product.title);
+    append(card, "p", reason);
+    const footer = append(card, "div", "", "actions");
+    const price = append(footer, "p", money.format(product.price / 100), "offer-price");
+    if (product.price_condition) append(price, "small", conditions[product.price_condition]);
+    const link = append(footer, "a", "В магазин ↗", "button");
+    link.href = product.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+}
+
+function renderAnswer(answer) {
+    const block = append(messages, "div", "", "answer");
+    append(block, "p", answer.message);
+    for (const pick of answer.recommendations) renderPick(block, pick);
+    if (answer.failed_marketplaces.length) {
+        const names = answer.failed_marketplaces.map(name => shops[name]);
+        append(block, "small", "Часть запросов завершилась ошибкой (" + names.join(", ") + ").");
+    }
+    block.scrollIntoView({block: "nearest"});
+}
+
+function updateButton() {
+    send.disabled = input.disabled || !input.value.trim();
+}
+
+input.addEventListener("input", updateButton);
+input.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        if (!send.disabled) form.requestSubmit();
+    }
+});
+
+document.querySelector("#examples").addEventListener("click", event => {
+    const example = event.target.dataset.example;
+    if (example) {
+        input.value = example;
+        updateButton();
+        input.focus();
+    }
+});
+
+form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (send.disabled) return;
+    const body = {message: input.value.trim()};
+    if (conversationId) body.conversation_id = conversationId;
+    else if (profile?.value) body.recipient_id = Number(profile.value);
+    const outgoing = append(messages, "p", body.message, "outgoing");
+    document.body.classList.add("started");
+    input.value = "";
+    input.disabled = true;
+    if (profile) profile.disabled = true;
+    updateButton();
+    statusLine.textContent = "Подбираю подарок. Поиск по магазинам может занять несколько минут…";
+    statusLine.scrollIntoView({block: "nearest"});
+    try {
+        const answer = await request("chat", body);
+        conversationId = answer.conversation_id;
+        input.placeholder = "Дополните пожелания или уточните условия поиска";
+        statusLine.textContent = "";
+        renderAnswer(answer);
+    } catch (error) {
+        outgoing.remove();
+        if (!conversationId) document.body.classList.remove("started");
+        input.value = body.message;
+        statusLine.textContent = error.message;
+    } finally {
+        if (profile) profile.disabled = Boolean(conversationId);
+        input.disabled = false;
+        updateButton();
+        input.focus({preventScroll: true});
+    }
+});
+
+document.querySelector("#login")?.addEventListener("click", () => dialog.showModal());
+document.querySelector("#cancel").addEventListener("click", () => dialog.close());
+dialog.addEventListener("close", () => credentials.reset());
+credentials.addEventListener("submit", async event => {
+    event.preventDefault();
+    try {
+        await request("session", Object.fromEntries(new FormData(credentials)));
+        location.reload();
+    } catch (error) {
+        credentials.querySelector("[role=alert]").textContent = error.message;
+    }
+});
+
+document.querySelector("#logout")?.addEventListener("click", async () => {
+    try {
+        await request("session", {}, "DELETE");
+        location.reload();
+    } catch (error) {
+        statusLine.textContent = error.message;
+    }
+});

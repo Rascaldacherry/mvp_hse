@@ -1,0 +1,208 @@
+import json
+from datetime import date
+
+import pytest
+import sqlalchemy as sa
+
+from gifty.assistant.model import ModelError
+from gifty.assistant.tools import MAX_ATTEMPTS, QUESTIONS
+from gifty.models import (
+    AIConversation, AIMessage, Interest, Recipient, RecipientInterest, RecipientPreference, User, UserSettings,
+)
+from gifty.product_search.contracts import ProductResult, ProviderError
+from gifty.product_search.service import ProductSearchService
+
+
+CHAT = "/api/v1/assistant/chat"
+SESSION = "/api/v1/assistant/session"
+SEARCH = {
+    "queries": ["акварель", "набор красок"], "marketplaces": ["wb", "ozon"],
+    "budget_min": 10000, "budget_max": 200000, "characteristics": ["акварель"],
+}
+REASON = "Сестра сможет брать любимые краски с собой на пленэр."
+
+
+def call(name, **args):
+    return {"id": "test-call", "type": "function",
+            "function": {"name": name, "arguments": json.dumps(args)}}
+
+
+def selection(**fields):
+    return call("select_products", items=[{"id": "p1", "reason": REASON, **fields}])
+
+
+class Provider:
+    def __init__(self):
+        self.items = []
+        self.calls = []
+
+    def search(self, query, limit):
+        self.calls.append((query, limit))
+        if isinstance(self.items, Exception):
+            raise self.items
+        return self.items[:limit]
+
+
+def product(external_id="1", title="Акварель", price=200000, **kwargs):
+    return ProductResult("wb", external_id, title,
+                         f"https://www.wildberries.ru/catalog/{external_id}/detail.aspx", price, **kwargs)
+
+
+@pytest.fixture
+def assistant(migrated_db, database_app, monkeypatch):
+    app = database_app
+    app.extensions["product_search"] = ProductSearchService({"wb": Provider(), "ozon": Provider()})
+    app.config["PRODUCT_SEARCH_LIMIT"] = 6
+    replies, requests = [], []
+
+    def complete(payload):
+        requests.append(payload)
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return {"choices": [{"message": {"tool_calls": [reply]}, "finish_reason": "tool_calls"}]}
+
+    monkeypatch.setattr(app.extensions["assistant_model"], "complete", complete)
+    return app.test_client(), app.extensions["product_search"].providers, replies, requests
+
+
+def test_guest_clarification_real_contract_and_grounding(assistant, migrated_db, database_app):
+    client, providers, replies, requests = assistant
+    assert client.get("/assistant").status_code == 200
+    replies.append(call("ask_question", topic="interests"))
+    first = client.post(CHAT, json={"message": "Сестре на день рождения"}).json
+    assert first["message"] == QUESTIONS["interests"] and first["status"] == "clarification"
+    assert first["search_attempts"] == 0 and not providers["wb"].calls
+    body = {"conversation_id": first["conversation_id"], "message": "Рисует акварелью, до 2000 ₽"}
+    assert database_app.test_client().post(CHAT, json=body).status_code == 404
+    assert len(requests) == 1
+
+    source = product(rating=4.8, reviews_count=51, price_condition="wb_wallet")
+    providers["wb"].items = [source, product("2", price=200001), product("3", title="Карандаши"),
+                             product("4", price=9999), product("5", currency="USD")]
+    providers["ozon"].items = ProviderError("access_denied")
+    replies.extend([call("search_products", **SEARCH), selection()])
+    answer = client.post(CHAT, json=body)
+    assert answer.status_code == 200
+    assert answer.json["recommendations"] == [{"product": source.to_dict(), "reason": REASON}]
+    assert answer.json["failed_marketplaces"] == ["ozon"]
+    assert answer.json["conversation_id"] == first["conversation_id"]
+    assert sorted(providers["wb"].calls) == sorted((query, 6) for query in SEARCH["queries"])
+    assert [entry["role"] for entry in requests[1]["messages"]] == ["system", "user", "assistant", "user"]
+    question = requests[1]["tools"][0]["function"]
+    assert "interests" not in question["parameters"]["properties"]["topic"]["enum"]
+    messages = requests[2]["messages"]
+    assert messages[-2]["tool_calls"][0]["function"]["name"] == "search_products"
+    assert messages[-1]["tool_call_id"] == "test-call" and messages[-1]["role"] == "tool"
+    output = json.loads(messages[-1]["content"])
+    assert output["status"] == "partial" and list(output["products"]) == ["p1"]
+    assert output["products"]["p1"]["rating"] == 4.8
+    assert output["results"][0]["marketplaces"]["ozon"]["status"] == "error"
+    saved = migrated_db.session.get(AIConversation, first["conversation_id"])
+    assert len(saved.messages) == 4 and REASON in saved.messages[-1].content
+
+
+@pytest.mark.parametrize("bad_pick", [
+    {"id": "wb:404"}, {"price": 7}, {"reason": "Цена 7 ₽"}, {"reason": "В наличии"},
+    {"reason": "https://example.test"}, {"rating": 5}, {"url": "https://example.test"},
+])
+def test_untrusted_fields_never_reach_client(assistant, bad_pick):
+    client, providers, replies, requests = assistant
+    providers["wb"].items = [product()]
+    replies.extend([call("search_products", **SEARCH), selection(**bad_pick), selection()])
+    answer = client.post(CHAT, json={"message": "Сестре"})
+    assert answer.json["recommendations"] == [{"product": product().to_dict(), "reason": REASON}]
+    assert len(requests) == 3 and "error" in json.loads(requests[-1]["messages"][-1]["content"])
+
+
+def test_empty_retry_changes_terms_and_cannot_raise_budget(assistant):
+    client, providers, replies, requests = assistant
+    providers["wb"].items = [product(price=200001)]
+    for phrase, maximum in [("краски", 200000), (" КРАСКИ ", 200000), ("набор", 900000),
+                            ("акварель", 200000), ("палитра", 200000)]:
+        replies.append(call("search_products", **dict(SEARCH, queries=[phrase], budget_max=maximum)))
+    result = client.post(CHAT, json={"message": "Для художницы"}).json
+    assert result["status"] == "empty" and result["recommendations"] == []
+    assert result["search_attempts"] == MAX_ATTEMPTS
+    assert [q for q, _ in providers["wb"].calls] == ["краски", "акварель", "палитра"]
+    assert [tool["function"]["name"] for tool in requests[1]["tools"]] == ["search_products"]
+
+
+def test_retry_when_model_rejects_products(assistant):
+    client, providers, replies, requests = assistant
+    def candidates(query, limit):
+        if query == "акварель для пленэра":
+            return [product(), product("2", "Акварель для пленэра")]
+        return [product()]
+
+    providers["wb"].search = candidates
+    replies.extend([call("search_products", **SEARCH), call("select_products", items=[]),
+                    call("search_products", **dict(SEARCH, queries=["акварель для пленэра"])), selection(id="p2")])
+    result = client.post(CHAT, json={"message": "Для художницы"}).json
+    assert result["status"] == "recommendations" and result["search_attempts"] == 2
+    assert result["recommendations"][0]["product"]["external_id"] == "2"
+    assert list(json.loads(requests[-1]["messages"][-1]["content"])["products"]) == ["p2"]
+
+
+def test_total_outage_does_not_add_dialog_or_retry(assistant, migrated_db):
+    client, providers, replies, requests = assistant
+    for provider in providers.values():
+        provider.items = ProviderError("timeout")
+    replies.append(call("search_products", **SEARCH))
+    answer = client.post(CHAT, json={"message": "Хочу подарок"})
+    assert answer.status_code == 502 and answer.json["status"] == "error"
+    assert answer.json["search_attempts"] == 1 and not answer.json["recommendations"]
+    assert not migrated_db.session.scalar(sa.select(AIConversation))
+
+
+def test_profile_requires_ownership_and_personalization(assistant, migrated_db):
+    client, providers, replies, requests = assistant
+    db = migrated_db
+    user = User(username="owner", email="owner@example.test", settings=UserSettings())
+    user.set_password("test-password")
+    other = User(username="other", email="other@example.test", password_hash=user.password_hash)
+    recipient = Recipient(user=user, name="TestName", birth_date=date(2000, 5, 1),
+                          preferred_budget_max=200000, notes="PRIVATE_NOTES", city="PRIVATE_CITY")
+    recipient.interests.append(RecipientInterest(interest=Interest(name="Живопись", category="Искусство")))
+    recipient.preferences.append(RecipientPreference(preference_type="color", value="синий", is_positive=False))
+    foreign = Recipient(user=other, name="ForeignName")
+    db.session.add_all([recipient, foreign])
+    db.session.commit()
+    user_id, recipient_id, foreign_id = user.id, recipient.id, foreign.id
+    body = {"message": "Что подарить?", "recipient_id": recipient_id}
+    assert client.post(CHAT, json=body).status_code == 404
+    assert client.post(SESSION, json={"username": "owner", "password": "no"}).status_code == 401
+    assert client.post(SESSION, json={"username": "owner", "password": "test-password"}).status_code == 200
+    assert client.post(CHAT, json=body).status_code == 404
+    db.session.get(User, user_id).settings.ai_personalization_enabled = True
+    db.session.commit()
+    assert client.post(CHAT, json=dict(body, recipient_id=foreign_id)).status_code == 404
+    assert not requests
+    page = client.get("/assistant").text
+    assert "TestName" in page and "ForeignName" not in page
+    replies.extend([call("ask_question", topic="occasion"), call("ask_question", topic="style")])
+    first = client.post(CHAT, json=body)
+    assert first.status_code == 200
+    continuation = {"message": "Юбилей", "conversation_id": first.json["conversation_id"]}
+    assert client.post(CHAT, json=continuation).status_code == 200
+    for request in requests:
+        profile = request["messages"][1]["content"]
+        assert "Живопись" in profile and "синий" in profile and "200000" in profile
+        assert "PRIVATE" not in profile and "TestName" not in profile and "2000-05" not in profile
+        topics = request["tools"][0]["function"]["parameters"]["properties"]["topic"]["enum"]
+        assert not {"age", "budget", "interests"}.intersection(topics)
+    assert client.delete(SESSION, json={}).status_code == 200
+    assert client.post(CHAT, json=continuation).status_code == 404
+
+
+def test_validation_and_untrusted_model_output(assistant, migrated_db):
+    client, providers, replies, requests = assistant
+    for payload in [{}, {"message": " "}, {"message": "x", "user_id": 1},
+                    {"message": "x", "conversation_id": True}, {"message": "x" * 4001}]:
+        assert client.post(CHAT, json=payload).status_code == 400
+    assert not requests
+    replies.extend([call("invent_products"), call("ask_question", topic="UNKNOWN"), ModelError("model_unavailable")])
+    for status in [502, 502, 503]:
+        assert client.post(CHAT, json={"message": "Привет"}).status_code == status
+    assert not migrated_db.session.scalar(sa.select(AIMessage))
+    assert not providers["wb"].calls
