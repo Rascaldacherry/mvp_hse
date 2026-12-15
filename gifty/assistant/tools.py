@@ -29,7 +29,8 @@ AMOUNT_END = (
     r"января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря))"
 )
 BUDGET_CEILING = re.compile(
-    rf"\b(?:бюджет\b\s*[:=–—-]?\s*(?:до\s+|максимум\s+)?|"
+    rf"\b(?:от\s+(?P<minimum>{AMOUNT})(?:\s*(?:₽|руб\w*\.?))?\s+до\s+|"
+    rf"бюджет\b\s*[:=–—-]?\s*(?:до\s+|максимум\s+)?|"
     rf"(?:до|дешевле|максимум|в\s+пределах|не\s+(?:дороже|больше|выше))\s+)"
     rf"(?P<amount>{AMOUNT})(?:\s*[-–—]\s*(?P<range_end>{AMOUNT}))?{AMOUNT_END}"
 )
@@ -49,31 +50,46 @@ def skips_question(history):
     )
 
 
-def budget_ceiling(history):
-    """Read an explicit ruble ceiling from the latest relevant user message."""
+def budget_amount(text):
+    if text is None:
+        return None
+    amount, thousands = re.subn(rf"\s*{THOUSANDS}$", "", text)
+    minor = rubles_to_minor(amount)
+    return minor * (1000 if thousands else 1) if minor is not None else None
+
+
+def budget_bounds(history):
+    """Read an explicit ruble ceiling and any lower bound stated with it."""
     for index in range(len(history) - 1, -1, -1):
         entry = history[index]
         if entry["role"] != "user":
             continue
         text = entry["content"].casefold()
         if FOREIGN_CURRENCY.search(text) or NO_BUDGET_LIMIT.search(text):
-            return None
+            break
+        minimum = None
         match = next(reversed(list(BUDGET_CEILING.finditer(text))), None)
         if not match and re.search(r"дорог[а-я]*\b", text):
             match = OVER_BUDGET.search(text)
         if match:
-            amount = match.groupdict().get("range_end") or match.group("amount")
+            bounds = match.groupdict()
+            range_end = bounds.get("range_end")
+            minimum = bounds["amount"] if range_end else bounds.get("minimum")
+            amount = range_end or bounds["amount"]
         elif index and history[index - 1]["content"] == QUESTIONS["budget"] and re.fullmatch(
             rf"\s*{AMOUNT}\s*(?:₽|руб\w*\.?)?\s*[.!]?\s*", text
         ):
             amount = re.match(AMOUNT, text.strip()).group()
         else:
             continue
-        amount, thousands = re.subn(rf"\s*{THOUSANDS}$", "", amount)
-        minor = rubles_to_minor(amount)
-        if minor is not None:
-            return minor * (1000 if thousands else 1)
-    return None
+        maximum = budget_amount(amount)
+        if maximum is not None:
+            return budget_amount(minimum), maximum
+    return None, None
+
+
+def budget_ceiling(history):
+    return budget_bounds(history)[1]
 
 
 def object_schema(properties):
@@ -91,7 +107,7 @@ def search_tool(marketplaces):
         "queries": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_QUERIES},
         "marketplaces": {"type": "array", "items": {"type": "string", "enum": list(marketplaces)},
                          "minItems": 1, "maxItems": len(marketplaces)},
-        "budget_min": {"type": ["integer", "null"], "description": "Нижняя граница в копейках или null."},
+        "budget_min": {"type": ["integer", "null"], "description": "Явная нижняя граница в копейках или null."},
         "budget_max": {"type": ["integer", "null"], "description": "Потолок в копейках, null при отсутствии лимита."},
         "characteristics": {
             "type": "array", "items": {"type": "string"}, "maxItems": 8,
@@ -151,10 +167,10 @@ def matches(product, minimum, maximum, characteristics):
 class ProductSearchTool:
     """One user turn. Only this registry can supply facts for the final cards."""
 
-    def __init__(self, service, limit, budget_cap=None):
+    def __init__(self, service, limit, budget=(None, None)):
         self.service = service
         self.limit = limit
-        self.budget_cap = budget_cap
+        self.budget = budget
         self.attempts = 0
         self.products = {}
         self.references = {}
@@ -168,8 +184,8 @@ class ProductSearchTool:
                               available_marketplaces=self.service.providers)
         if any(re.search(r"@|://|www\.|(?:\d[ ()+-]*){10}", query, re.IGNORECASE) for query in search.queries):
             raise InvalidSearch("Используй только названия товаров без контактов, ссылок и длинных номеров.")
-        if self.budget_cap is not None:
-            budget_max = self.budget_cap
+        if self.budget[1] is not None:
+            budget_min, budget_max = self.budget
         if any(value is not None and (type(value) is not int or value < 0)
                for value in (budget_min, budget_max)):
             raise InvalidSearch("Бюджет задаётся целыми неотрицательными копейками или null.")

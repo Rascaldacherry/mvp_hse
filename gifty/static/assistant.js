@@ -35,7 +35,9 @@ async function request(path, body, method = "POST") {
     });
     const data = await response.json();
     if (!response.ok) {
-        throw new Error(data.error?.message || data.message || "Не удалось выполнить запрос.");
+        const message = data.error?.message || data.message || "Не удалось выполнить запрос.";
+        const unavailable = data.failed_marketplaces?.map(name => shops[name]).join(", ");
+        throw new Error(unavailable ? `${message} Недоступны ${unavailable}.` : message);
     }
     return data;
 }
@@ -148,6 +150,7 @@ form.addEventListener("submit", async event => {
         if (!conversationId) document.body.classList.remove("started");
         input.value = body.message;
         statusLine.textContent = error.message;
+        statusLine.scrollIntoView({block: "nearest"});
     } finally {
         if (profile) profile.disabled = Boolean(conversationId);
         input.disabled = false;

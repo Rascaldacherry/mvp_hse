@@ -354,7 +354,8 @@ Playwright вернётся `browser_unavailable`. Формат и доступ�
 Без настройки Flask обращается напрямую к WB. При отказе WB можно выбрать
 [сторонний API поиска BHAPI](https://bhapi.ru/docs/wb) с отдельным токеном BHAPI.
 Ключ кабинета продавца WB сюда не подходит. Проверьте условия и квоту сервиса.
-В режиме `auto` при непустом `BHAPI_TOKEN` каждая фраза для WB отправляется в BHAPI
+Режим `WB_MODE=bhapi` требует `BHAPI_TOKEN` при запуске. Режим `auto` выбирает
+BHAPI при непустом токене. В этих режимах каждая фраза для WB отправляется в BHAPI
 через POST `https://bhapi.ru/wb/api/v1/search` с указанием страницы, сортировки и лимита.
 Настройка `WB_DEST` применяется только при прямом поиске. Переключение между
 источниками происходит при запуске. Автоматических повторов через другой сервис нет.
@@ -365,6 +366,7 @@ Playwright вернётся `browser_unavailable`. Формат и доступ�
 
 ```powershell
 $env:APP_ENV = 'development'
+$env:WB_MODE = 'bhapi'
 $secret = Read-Host 'BHAPI token' -AsSecureString
 $env:BHAPI_TOKEN = [System.Net.NetworkCredential]::new('', $secret).Password
 try {
@@ -400,11 +402,11 @@ $result.results[0].marketplaces.wb.products | Format-Table title, @{Label='Це�
 | `PRODUCT_SEARCH_LIMIT` | `4` | Лимит на площадку, 1–20; параметр запроса имеет приоритет |
 | `PRODUCT_SEARCH_TIMEOUT` | `10` | Таймаут сетевых операций в секундах, >0 и ≤30 |
 | `WB_DEST` | `-1257786` | Код региона каталога WB, передаваемый внешнему endpoint |
-| `WB_MODE` | `auto` | `auto` выбирает BHAPI при наличии токена, иначе прямой поиск. `direct` принудительно выбирает прямой запрос, `browser` открывает Chrome в development |
+| `WB_MODE` | `auto` | `auto` выбирает BHAPI при наличии токена, иначе прямой поиск. `bhapi` требует токен при запуске, `direct` выбирает прямой запрос, `browser` открывает Chrome в development |
 | `OZON_COOKIE` | пусто | Необязательная cookie-строка Ozon на сервере; не является Seller API key и не гарантирует доступ |
 | `OZON_MODE`, `AVITO_MODE` | `default` | Обычный источник или `browser` в development |
 
-Секретные значения не добавляйте в файлы репозитория и примеры запросов. Переменные должны быть в окружении процесса. Для режимов `auto` и `direct` достаточно `requirements.txt`.
+Секретные значения не добавляйте в файлы репозитория и примеры запросов. Переменные должны быть в окружении процесса. Для режимов `auto`, `bhapi` и `direct` достаточно `requirements.txt`.
 
 В первом терминале PowerShell из корня проекта:
 

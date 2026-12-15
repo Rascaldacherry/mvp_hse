@@ -245,9 +245,10 @@ def test_cookie_not_forwarded_on_redirect():
     assert NoRedirects().redirect_request(None, None, 302, "", {}, "https://other.example") is None
 
 
-def test_wb_bhapi_search_through_flask(instance_dir, monkeypatch):
+@pytest.mark.parametrize("mode", ["auto", "bhapi"])
+def test_wb_bhapi_search_through_flask(instance_dir, monkeypatch, mode):
     monkeypatch.setenv("BHAPI_TOKEN", "test-token")
-    app = create_app({"TESTING": True, "SQLALCHEMY_DATABASE_URI": "sqlite://"},
+    app = create_app({"TESTING": True, "SQLALCHEMY_DATABASE_URI": "sqlite://", "WB_MODE": mode},
                      instance_path=str(instance_dir))
     calls = []
 
@@ -273,6 +274,13 @@ def test_wb_bhapi_search_through_flask(instance_dir, monkeypatch):
     assert products[0]["url"] == "https://www.wildberries.ru/catalog/537724276/detail.aspx"
     assert products[0]["reviews_count"] == 2780
     assert "test-token" not in response.text
+
+
+def test_explicit_wb_bhapi_mode_requires_token(instance_dir, monkeypatch):
+    monkeypatch.delenv("BHAPI_TOKEN", raising=False)
+    with pytest.raises(RuntimeError, match="WB_MODE=bhapi requires BHAPI_TOKEN"):
+        create_app({"TESTING": True, "SQLALCHEMY_DATABASE_URI": "sqlite://", "WB_MODE": "bhapi"},
+                   instance_path=str(instance_dir))
 
 
 @pytest.mark.parametrize("token,expected", [("", "access_denied"), ("test-token", "bhapi_access_denied")])

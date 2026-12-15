@@ -4,7 +4,7 @@ import re
 from ..product_search.contracts import InvalidSearch
 from .model import ModelError
 from .tools import (
-    MAX_ATTEMPTS, MAX_PICKS, QUESTIONS, ProductSearchTool, budget_ceiling, question_tool, search_tool,
+    MAX_ATTEMPTS, MAX_PICKS, QUESTIONS, ProductSearchTool, budget_bounds, question_tool, search_tool,
     selection_tool, skips_question,
 )
 
@@ -63,13 +63,16 @@ def select_products(items, products):
 
 
 def respond(model, service, limit, history, profile):
-    budget_cap = budget_ceiling(history)
-    search = ProductSearchTool(service, limit, budget_cap)
+    budget = budget_bounds(history)
+    budget_min, budget_cap = budget
+    search = ProductSearchTool(service, limit, budget)
     skip = skips_question(history)
     question = None if skip else question_tool(history, profile, budget_cap)
     instructions = INSTRUCTIONS
     if budget_cap is not None:
         instructions += f"\nВерхняя граница бюджета пользователя уже определена: {budget_cap} копеек.\n"
+        instructions += (f"Нижняя граница бюджета: {budget_min} копеек.\n" if budget_min is not None
+                         else "Нижняя граница не задана. Передай budget_min: null.\n")
     if skip:
         instructions += "\n«Не знаю» пропускает уточнение. Продолжи подбор по известным сведениям.\n"
     messages = []
@@ -91,7 +94,7 @@ def respond(model, service, limit, history, profile):
         try:
             call, args = model.call(instructions, messages, tools)
         except ModelError as exc:
-            if not skip or len(tools) != 1 or str(exc) != "invalid_model_response":
+            if len(tools) != 1 or str(exc) != "invalid_model_response":
                 raise
             call, args = model.call_structured(instructions, messages, tools[0])
         name = call["function"]["name"]

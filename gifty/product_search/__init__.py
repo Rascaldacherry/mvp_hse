@@ -41,12 +41,14 @@ def init_app(app):
         # WB may return cards in a minimized Chrome window even when headless has no results.
         wb_window = app.config.get("WB_BROWSER_WINDOW", os.getenv("WB_BROWSER_WINDOW", window or "minimized"))
         wb = BrowserWildberriesProvider(timeout, wb_window)
-    elif mode == "auto" and token:
+    elif mode == "bhapi" or (mode == "auto" and token):
+        if not token:
+            raise RuntimeError("WB_MODE=bhapi requires BHAPI_TOKEN.")
         wb = BhapiWildberriesProvider(transport, token)
     elif mode in {"auto", "direct"}:
         wb = WildberriesProvider(transport, dest=app.config["WB_DEST"])
     else:
-        raise RuntimeError("WB_MODE must be auto, direct or browser.")
+        raise RuntimeError("WB_MODE must be auto, bhapi, direct or browser.")
     providers = {
         "avito": AvitoProvider(
             transport,

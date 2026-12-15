@@ -91,7 +91,7 @@ def test_guest_clarification_real_contract_and_grounding(assistant, migrated_db,
     first = client.post(CHAT, json={"message": "Сестре на день рождения"}).json
     assert first["message"] == QUESTIONS["interests"] and first["status"] == "clarification"
     assert first["search_attempts"] == 0 and not providers["wb"].calls
-    body = {"conversation_id": first["conversation_id"], "message": "Рисует акварелью, до 2000 ₽"}
+    body = {"conversation_id": first["conversation_id"], "message": "Рисует акварелью, бюджет от 100 до 2000 ₽"}
     assert database_app.test_client().post(CHAT, json=body).status_code == 404
     assert len(requests) == 1
 
@@ -120,23 +120,25 @@ def test_guest_clarification_real_contract_and_grounding(assistant, migrated_db,
     assert len(saved.messages) == 4 and REASON in saved.messages[-1].content
 
 
-@pytest.mark.parametrize(("message", "model_limit"), [
-    ("что подарить папе на новый год бюджет 5000", None),
-    ("Подбери до 5 000 ₽", 5000),
-    ("Бюджет 3000–5000 рублей", 2_000_000),
-    ("Бюджет 5 тыс. рублей", None),
+@pytest.mark.parametrize(("message", "model_limit", "cheapest_allowed"), [
+    ("что подарить папе на новый год бюджет 5000", 500000, 250000),
+    ("Подбери до 5 000 ₽", 5000, 250000),
+    ("Бюджет 3000–5000 рублей", 2_000_000, 480000),
+    ("Бюджет от 3000 до 5000 ₽", 2_000_000, 480000),
+    ("Бюджет 5 тыс. рублей", None, 250000),
 ])
-def test_chat_enforces_user_budget_ceiling(assistant, message, model_limit):
+def test_chat_enforces_user_budget(assistant, message, model_limit, cheapest_allowed):
     client, providers, replies, requests = assistant
-    expected = product("2", price=500000)
-    providers["wb"].items = [product("1", title="Мужской костюм", price=1907000), expected]
-    search = dict(SEARCH, budget_min=None, budget_max=model_limit, characteristics=[])
+    cheap = product("2", price=250000)
+    affordable = product("3", price=480000)
+    providers["wb"].items = [product("1", title="Мужской костюм", price=1907000), cheap, affordable]
+    search = dict(SEARCH, budget_min=500000, budget_max=model_limit, characteristics=[])
     replies.extend([call("search_products", **search), selection()])
 
     answer = client.post(CHAT, json={"message": message})
 
     assert answer.status_code == 200
-    assert answer.json["recommendations"][0]["product"] == expected.to_dict()
+    assert answer.json["recommendations"][0]["product"]["price"] == cheapest_allowed
     assert "500000" in requests[0]["messages"][0]["content"]
 
 
@@ -168,6 +170,27 @@ def test_chat_searches_after_unknown_interests_with_latest_budget(assistant):
     assert [tool["function"]["name"] for tool in requests[2]["tools"]] == ["search_products"]
     assert requests[3]["response_format"]["json_schema"]["name"] == "search_products"
     assert requests[5]["response_format"]["json_schema"]["name"] == "select_products"
+
+
+def test_chat_recovers_plain_text_after_successful_search(assistant):
+    client, providers, replies, requests = assistant
+    expected = product(price=480000)
+    providers["wb"].items = [expected]
+    search = dict(SEARCH, budget_min=500000, budget_max=500000)
+    replies.extend([
+        call("search_products", **search),
+        {"choices": [{"message": {"content": "Вот подходящий подарок."}, "finish_reason": "stop"}]},
+        {"choices": [{
+            "message": {"content": json.dumps({"items": [{"id": "p1", "reason": REASON}]})},
+            "finish_reason": "stop",
+        }]},
+    ])
+
+    answer = client.post(CHAT, json={"message": "Папе на день рождения, бюджет 5000"})
+
+    assert answer.status_code == 200 and answer.json["status"] == "recommendations"
+    assert answer.json["recommendations"][0]["product"] == expected.to_dict()
+    assert requests[2]["response_format"]["json_schema"]["name"] == "select_products"
 
 
 def test_chat_records_start_and_first_recommendations_for_hypothesis(assistant, migrated_db):
