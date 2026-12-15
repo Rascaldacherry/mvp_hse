@@ -1,9 +1,10 @@
+from dataclasses import replace
 from threading import BoundedSemaphore
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from ..contracts import ProductResult, ProviderError
 from ..transport import MAX_RESPONSE_BYTES
-from .common import collect_products, identifier, rubles_to_minor, text
+from .common import collect_products, identifier, product_image, rubles_to_minor, text
 from .wb import WildberriesProvider
 
 
@@ -38,8 +39,27 @@ def check_status(status):
 class BrowserWildberriesProvider:
     """Local desktop mode. Read the search response loaded by an isolated Chrome tab."""
 
-    def __init__(self, timeout):
-        self.timeout_ms = int(timeout * 1000)
+    def __init__(self, timeout, window="minimized"):
+        if window not in ("minimized", "headless", "visible"):
+            raise RuntimeError("WB_BROWSER_WINDOW must be minimized, headless or visible.")
+        self.window = window
+        self.timeout_ms = max(1, int(timeout * 1000))
+
+    def open_tab(self, browser):
+        page = browser.new_page(locale="ru-RU")
+        page.set_default_timeout(self.timeout_ms)
+        if self.window == "minimized":
+            # Chrome can ignore --start-minimized. Only control this temporary page's window.
+            session = page.context.new_cdp_session(page)
+            try:
+                window = session.send("Browser.getWindowForTarget")
+                if window["bounds"]["windowState"] != "minimized":
+                    session.send("Browser.setWindowBounds", {
+                        "windowId": window["windowId"], "bounds": {"windowState": "minimized"},
+                    })
+            finally:
+                session.detach()
+        return page
 
     def search(self, query, limit):
         try:
@@ -50,11 +70,17 @@ class BrowserWildberriesProvider:
         with _browser_slot:
             try:
                 with sync_playwright() as pw:
-                    with pw.chromium.launch(channel="chrome", headless=False,
-                                            timeout=max(1, self.timeout_ms)) as browser:
-                        page = browser.new_page(locale="ru-RU")
-                        page.set_default_timeout(max(1, self.timeout_ms))
-                        return self.read_page(page, query, limit, TimeoutError)
+                    with pw.chromium.launch(
+                        channel="chrome", headless=self.window == "headless", timeout=self.timeout_ms,
+                        args=["--start-minimized"] if self.window == "minimized" else [],
+                    ) as browser:
+                        page = self.open_tab(browser)
+                        products = self.read_page(page, query, limit, TimeoutError)
+                        try:
+                            return attach_photos(page, products, min(2500, max(1, self.timeout_ms)), TimeoutError)
+                        except Error:
+                            # The search succeeded even if the tab closed before the photos appeared.
+                            return products
             except TimeoutError:
                 raise ProviderError("timeout") from None
             except Error:
@@ -98,6 +124,36 @@ class BrowserWildberriesProvider:
             return WildberriesProvider.parse_results(data, limit)
         except (ValueError, ProviderError):
             return read_visible_cards(page, query, limit)
+
+
+CARD_PHOTOS = r"""({ids, partial}) => {
+    const photos = {};
+    for (const card of document.querySelectorAll('main article')) {
+        const path = card.querySelector('a[href*="/detail.aspx"]')?.pathname;
+        const id = path?.match(/^\/catalog\/(\d+)\/detail\.aspx$/)?.[1];
+        if (!ids.includes(id)) continue;
+        const img = card.querySelector('img.j-thumbnail') || card.querySelector('img');
+        const src = [img?.currentSrc, img?.src, img?.dataset.src].find(
+            url => url?.includes('/' + id + '/images/')
+        );
+        if (src) photos[id] = src;
+    }
+    return partial || ids.every(id => photos[id]) ? photos : false;
+}"""
+
+
+def attach_photos(page, products, timeout_ms, timeout_error=TimeoutError):
+    ids = [p.external_id for p in products if not p.image_url]
+    if not ids:
+        return products
+    try:
+        photos = page.wait_for_function(CARD_PHOTOS, arg={"ids": ids}, timeout=timeout_ms).json_value()
+    except timeout_error:
+        photos = page.evaluate(CARD_PHOTOS, {"ids": ids, "partial": True})
+    return [
+        replace(p, image_url=product_image("wb", {"image": photos[p.external_id]}))
+        if p.external_id in photos else p for p in products
+    ]
 
 
 def read_visible_cards(page, query, limit):

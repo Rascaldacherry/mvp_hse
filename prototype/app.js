@@ -39,7 +39,10 @@ $('nav a[href="#santa"]').insertAdjacentHTML('beforebegin','<a href="#calendar">
 let state,saved,storageKey,authReady=false,authBusy=false
 let localMail=false,accountMode='',notice='',pendingEmail='',writes=Promise.resolve()
 function loadWorkspace(profile){
- if(state?.profile?.id!==profile?.id)$('#chat-panel iframe').removeAttribute('src')
+ if(state?.profile?.id!==profile?.id){
+  $('#chat-panel iframe').removeAttribute('src')
+  offers.clear()
+ }
  if(state?.profile?.id!==profile?.id||state?.profile?.city!==profile?.city){
   resetCheckout()
   const city=cities.find(c=>normalize(c)===normalize(profile?.city||''))
@@ -145,13 +148,16 @@ function quiz(){
  if(step===1){
  body=choices(ranges().map(rangeLabel),'range')
  if(q.range!=null){
- body+=`<form>
+ const [a,b]=ranges()[q.range]
+ body+=`<form>${offers.enabled?input(a?'Точный возраст, лет':'Возраст, месяцев','age',`type="number" min="${a}" max="${b||11}" value="${q.age??''}"`):''}
  <label>Повод<select name="occasion" required><option value="">Выберите повод</option>${occasions().map(v=>`<option ${q.occasion===v?'selected':''}>${v}</option>`).join('')}</select></label>${submit('Продолжить')}</form>`
  }}
  if(step===2)body=choices(interests,'interest')
  if(step===3)body=choices(['До 1 000 ₽','1 000–2 000 ₽','2 000–3 000 ₽','3 000–4 000 ₽','4 000–5 000 ₽','5 000–10 000 ₽','Больше 10 000 ₽'],'budget')+
- '<form>'+input('Свой лимит, ₽','limit','type="number" min="1"')+submit('Продолжить')+'</form>'
- if(step===4)body=choices(times,'time')
+ '<form>'+input('Свой лимит, ₽','limit','type="number" min="1" max="1000000000"')+submit('Продолжить')+'</form>'
+ if(step===4)body=offers.enabled?
+ `<form><label>Срок<select name="time">${times.map((t,i)=>`<option value="${i}" ${q.time===i?'selected':''}>${t}</option>`).join('')}</select></label>
+ ${offers.cityField(q.city??state.profile?.city)}${submit('Подобрать')}</form>`:choices(times,'time')
  if(step===5){
  const range=ranges()[q.range]
  const maxDays=[3,5,7,14,Infinity][q.time]
@@ -163,6 +169,7 @@ function quiz(){
  const sellers=[...new Map((matches.length?matches:eligible).map(i=>[i.shop,i])).values()]
  const budget=q.high===Infinity?'Больше 10 000 ₽':q.low?'От '+price(q.low)+' до '+price(q.high):'До '+price(q.high)
  body=`<p>${people[q.person]} · ${rangeLabel(range)} · ${q.occasion} · ${interests[q.interest]} · ${budget} · ${times[q.time]}</p>`
+ body+=offers.view('quiz')
  body+=matches.length?'<h2>Подарки от местных продавцов</h2>':'<p>По этим условиям товаров нет. Попробуйте изменить бюджет или срок.</p>'
  if(sellers.length)body+=row((matches.length?'Магазины в подборке':'Другие предложения в магазинах')+sellers.map(shopLink).join(''))
  if(matches.length)body+=grid(matches)
@@ -616,11 +623,12 @@ $('#new-chat').onclick=()=>chatFrame.contentWindow.location.replace('/assistant?
 function assistant(){
  const last=state.history[0]
  return [authReady?'Быстрый подбор':'Gifty-ИИ',`<p>Опишите человека и его увлечения. Например, «Друг любит кофе и рисование».</p>
- <small>Подбор по ключевым словам из каталога идей. Ссылка на профиль не открывается и не сохраняется.</small>
- <form><textarea required name="prompt" placeholder="Кому и что нравится?" maxlength="400"></textarea>
+ <small>${offers.enabled?'Идеи из демокаталога и поиск товаров по площадкам.':'Демо-подбор по ключевым словам.'} Ссылка на профиль не открывается и не сохраняется.</small>
+ <form><textarea required name="prompt" placeholder="Кому и что нравится?" maxlength="400">${offers.prompt()}</textarea>
  <label>Ссылка на профиль (необязательно)<input name="url" type="url" placeholder="https://…"></label>
  <label>Анализ<select name="mode"><option value="0">Базовый · 2 идеи</option><option value="1" ${state.tokens?'':'disabled'}>Расширенный · 5 идей за 1 токен</option></select></label>
- ${submit('Подобрать')} · Осталось токенов — ${state.tokens}</form>${button('Купить токены','go:tokens')}`+(last?'<h2>Последняя подборка</h2>'+escapeText(last.text)+cards(last.ids.map(find).filter(Boolean)):'')]
+ ${offers.enabled?offers.fields(state.profile?.city):''}
+ ${submit('Подобрать')} · Осталось токенов — ${state.tokens}</form>${button('Купить токены','go:tokens')}`+offers.view('ai')+(last?'<h2>Последняя подборка · демо</h2>'+escapeText(last.text)+cards(last.ids.map(find).filter(Boolean)):'')]
 }
 function santa(){
  return ['Тайный Санта',draw.length?'<p>Передавайте устройство по очереди. Нажмите своё имя, узнайте получателя и скройте его.</p>'+[...draw].sort().map(n=>row(button(escapeText(n),'show:'+draw.indexOf(n))+(revealed===draw.indexOf(n)?' → '+escapeText(draw[(revealed+1)%draw.length])+button('Скрыть','show:-1'):''))).join('')+button('Новая игра','new'):
@@ -707,7 +715,7 @@ panel.onclick=e=>{
  case 'reset':q={};step=0;break
  case 'back':step--;break
  case 'person':q=q.holiday?{person:i,holiday:q.holiday,occasion:q.occasion}:{person:i};step=1;break
- case 'range':q.range=i;break
+ case 'range':if(q.range!==i)delete q.age;q.range=i;break
  case 'interest':q.interest=i;step=3;break
  case 'budget':[q.low,q.high]=budgets[i];step=4;break
  case 'time':q.time=i;step=5;break
@@ -779,7 +787,16 @@ panel.onsubmit=e=>{
  case 'surprise':return submitQuest(e.target)
  case 'checkout':return reviewOrder(e.target)
  case 'quiz':
- if(step===1){q.occasion=data.occasion;step=2}
+ if(step===1){
+ if(offers.enabled)q.age=Number(data.age)
+ q.occasion=data.occasion;step=2
+ }
+ else if(step===4){
+ q.time=Number(data.time);q.city=data.city.trim();step=5
+ offers.start('quiz',{recipient:people[q.person],age:q.age,age_unit:q.person===13&&q.range===0?'months':'years',
+  occasion:q.occasion,interest:interests[q.interest],delivery:times[q.time],city:q.city||undefined,
+  budget_min:q.low,budget_max:Number.isFinite(q.high)?q.high:undefined})
+ }
  else{q.low=0;q.high=Number(data.limit);step=4}
  break
  case 'account':
@@ -791,6 +808,11 @@ panel.onsubmit=e=>{
  case 'ai':{
  const text=data.prompt.trim(),cost=Number(data.mode)
  if(!text||cost>state.tokens)return
+ if(data.minimum&&data.maximum&&Number(data.maximum)<Number(data.minimum)){
+  alert('Верхняя граница бюджета должна быть не меньше нижней.');return
+ }
+ if(offers.enabled)offers.start('ai',{prompt:text,idea_limit:cost?5:2,city:data.city.trim()||undefined,
+  budget_min:data.minimum?Number(data.minimum):undefined,budget_max:data.maximum?Number(data.maximum):undefined})
  const words=text.toLowerCase().split(/[^а-яёa-z]+/).filter(w=>w.length>2).map(w=>w.slice(0,4))
  const tags=[/уют|душ/,/полез/,/спорт|зож/,/игр|геймер/,/необыч/,/офиц|коллег/,/юмор/,/рисов|хобби/,/техн|гаджет/]
  const score=v=>words.filter(w=>(v.name+' '+(v.intro||'')).toLowerCase().includes(w)).length*3+v.tags.filter(t=>tags[t].test(text.toLowerCase())).length
@@ -804,6 +826,7 @@ panel.onsubmit=e=>{
  }
  if(['wish','ai'].includes(page()))persist()
  render()
+ if(page()==='ai')panel.querySelector('[data-offers]')?.scrollIntoView({block:'start'})
 }
 function openHoliday(){
  const h=holidayById(page().replace(/^holiday-/,''))

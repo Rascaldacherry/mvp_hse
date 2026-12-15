@@ -1,6 +1,6 @@
 import os
 
-from flask import Flask
+from flask import Blueprint, Flask
 from sqlalchemy.engine import make_url
 
 from .extensions import db, migrate
@@ -39,4 +39,13 @@ def create_app(config=None, *, instance_path=None):
     app.register_blueprint(accounts)
     init_product_search(app)
     init_assistant(app)
+    if app.config["APP_ENV"] == "development":
+        from .product_search.controller import page_preview
+        from .product_search.gift_queries import gift_queries
+
+        prototype = Blueprint("prototype", __name__, static_folder="../prototype", static_url_path="")
+        prototype.add_url_rule("/", "index", lambda: prototype.send_static_file("index.html"))
+        app.register_blueprint(prototype, url_prefix="/prototype")
+        app.register_blueprint(gift_queries)
+        app.register_blueprint(page_preview)
     return app

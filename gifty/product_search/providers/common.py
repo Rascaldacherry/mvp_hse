@@ -52,6 +52,43 @@ def image_url(value):
     return None
 
 
+IMAGE_DOMAINS = {
+    "wb": ("wbbasket.ru", "wildberries.ru", "wb.ru", "wbstatic.net"),
+    "ozon": ("ozone.ru", "ozon.ru", "ozonusercontent.com"),
+    "avito": ("avito.st", "avito.ru"),
+}
+
+
+def product_image(marketplace, raw):
+    """Pick a photo from this listing only. Never fetch image URLs on the server."""
+    tile = raw.get("tileImage")
+    candidates = [tile.get("items") if isinstance(tile, dict) else None]
+    candidates.extend(raw.get(key) for key in (
+        "image_url", "imageUrl", "primary_image", "primaryImage", "coverImage",
+        "image", "images", "photo", "photos", "pictures",
+    ))
+    for group in candidates:
+        for item in group if isinstance(group, list) else [group]:
+            if isinstance(item, dict):
+                item = item.get("image") or item
+            if isinstance(item, dict):
+                item = item.get("link") or item.get("url") or item.get("src")
+            value = text(item)
+            if not value or "\\" in value or any(c.isspace() for c in value):
+                continue
+            if value.startswith("//"):
+                value = "https:" + value
+            try:
+                parts = urlsplit(value)
+            except ValueError:
+                continue
+            if parts.scheme != "https" or not parts.hostname or parts.netloc.lower() != parts.hostname:
+                continue
+            if any(parts.hostname == d or parts.hostname.endswith("." + d) for d in IMAGE_DOMAINS[marketplace]):
+                return value
+    return None
+
+
 def collect_products(items, parse_item, limit):
     products, seen = [], set()
     for item in items:

@@ -3,7 +3,9 @@ import os
 
 from .contracts import MAX_LIMIT
 from .controller import product_search
+from .providers.avito import AvitoProvider
 from .providers.ozon import OzonProvider
+from .providers.public_pages import PublicPages
 from .providers.wb import WildberriesProvider
 from .providers.wb_bhapi import BhapiWildberriesProvider
 from .providers.wb_browser import BrowserWildberriesProvider
@@ -28,12 +30,17 @@ def init_app(app):
         raise RuntimeError("PRODUCT_SEARCH_LIMIT must be 1..20; PRODUCT_SEARCH_TIMEOUT must be >0 and <=30.") from None
     app.config["PRODUCT_SEARCH_LIMIT"] = limit
     transport = JsonTransport(timeout=timeout)
+    window = app.config.get("PRODUCT_SEARCH_WINDOW", os.getenv("PRODUCT_SEARCH_WINDOW"))
+    if window is not None and window not in ("visible", "headless"):
+        raise RuntimeError("PRODUCT_SEARCH_WINDOW must be visible or headless.")
     token = app.config.get("BHAPI_TOKEN", os.getenv("BHAPI_TOKEN", "")).strip()
     mode = app.config.get("WB_MODE", os.getenv("WB_MODE", "auto"))
     if mode == "browser":
         if app.config["APP_ENV"] != "development":
             raise RuntimeError("WB_MODE=browser requires APP_ENV=development.")
-        wb = BrowserWildberriesProvider(timeout)
+        # WB may return cards in a minimized Chrome window even when headless has no results.
+        wb_window = app.config.get("WB_BROWSER_WINDOW", os.getenv("WB_BROWSER_WINDOW", window or "minimized"))
+        wb = BrowserWildberriesProvider(timeout, wb_window)
     elif mode == "auto" and token:
         wb = BhapiWildberriesProvider(transport, token)
     elif mode in {"auto", "direct"}:
@@ -41,11 +48,25 @@ def init_app(app):
     else:
         raise RuntimeError("WB_MODE must be auto, direct or browser.")
     providers = {
+        "avito": AvitoProvider(
+            transport,
+            token=app.config.get("AVITO_ACCESS_TOKEN", os.getenv("AVITO_ACCESS_TOKEN", "")).strip(),
+            feed=app.config.get("AVITO_FEED_PATH", os.getenv("AVITO_FEED_PATH", "")),
+        ),
         "wb": wb,
         "ozon": OzonProvider(transport, cookie=app.config["OZON_COOKIE"]),
     }
     yandex_token = app.config.get("YANDEX_MARKET_BHAPI_TOKEN", os.getenv("YANDEX_MARKET_BHAPI_TOKEN", "")).strip()
     if yandex_token:
         providers["yandex"] = YandexMarketProvider(transport, yandex_token)
+    for shop in ("ozon", "avito"):
+        key = shop.upper() + "_MODE"
+        source = app.config.get(key, os.getenv(key, "default"))
+        if source == "browser":
+            if app.config["APP_ENV"] != "development":
+                raise RuntimeError(f"{key}=browser requires APP_ENV=development.")
+            providers[shop] = PublicPages(shop, timeout, headless=window != "visible")
+        elif source != "default":
+            raise RuntimeError(f"{key} must be default or browser.")
     app.extensions["product_search"] = ProductSearchService(providers)
     app.register_blueprint(product_search)

@@ -1,5 +1,5 @@
 from ..contracts import ProductResult, ProviderError
-from .common import collect_products, identifier, minor_units, rating, rubles_to_minor, text
+from .common import collect_products, identifier, minor_units, product_image, rating, rubles_to_minor, text
 
 
 SEARCH_URL = "https://bhapi.ru/wb/api/v1/search"
@@ -39,6 +39,7 @@ class BhapiWildberriesProvider:
         return ProductResult(
             marketplace="wb", external_id=external_id, title=title,
             url=f"https://www.wildberries.ru/catalog/{external_id}/detail.aspx",
+            image_url=product_image("wb", raw),
             price=price, rating=rating(raw.get("rating")),
             reviews_count=minor_units(raw.get("feedbacks")),
         )

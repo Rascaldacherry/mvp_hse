@@ -12,7 +12,7 @@ from .service import respond
 
 
 assistant = Blueprint("assistant", __name__)
-MARKETPLACE_NAMES = {"wb": "Wildberries", "ozon": "Ozon", "yandex": "Яндекс Маркет"}
+MARKETPLACE_NAMES = {"wb": "Wildberries", "ozon": "Ozon", "avito": "Авито", "yandex": "Яндекс Маркет"}
 
 
 def error(code, message, status):
