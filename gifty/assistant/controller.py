@@ -1,14 +1,16 @@
 import sqlalchemy as sa
 from flask import Blueprint, current_app, jsonify, render_template, request, session
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
+from ..analytics import EventType, log_event, track_event
 from ..extensions import db
-from ..models import AIConversation, AIMessage, Recipient, User, UserSession
-from ..services import get_owned, new_guest_session, owned_query, recipient_snapshot
+from ..models import AIConversation, AIMessage, AnalyticsEvent, GiftRequest, Recipient, User, UserSession
+from ..services import create_gift_request, get_owned, new_guest_session, owned_query, recipient_snapshot
 from ..types import utc_now
 from .model import ModelError
 from .service import respond
+from .tools import QUESTIONS, budget_ceiling, skips_question
 
 
 assistant = Blueprint("assistant", __name__)
@@ -146,6 +148,88 @@ def history_for(conversation):
     return [{"role": message.role, "content": message.content} for message in messages]
 
 
+def chat_gift_request(record, conversation_id):
+    return db.session.scalar(owned_query(GiftRequest, **owner(record)).where(
+        GiftRequest.conversation_id == conversation_id,
+        GiftRequest.structured_requirements["source"].as_string() == "assistant",
+    ))
+
+
+def track_chat_progress(record, conversation, history, answer, started_at):
+    """Record the first result and enable rating on that reply."""
+    gift_request = chat_gift_request(record, conversation.id)
+    if gift_request and gift_request.status == "completed":
+        return False
+
+    requirements = dict(gift_request.structured_requirements) if gift_request else {"source": "assistant"}
+    if skips_question(history) and history[-2]["content"] == QUESTIONS["interests"]:
+        requirements["interests_unknown"] = True
+    budget = budget_ceiling(history)
+    if budget is not None and budget > 2**63 - 1:
+        budget = None
+    properties = {"source": "assistant", "budget_max_kopecks": budget}
+    if requirements.get("interests_unknown") is True:
+        properties["interests_unknown"] = True
+    event_context = {
+        "user_id": record.user_id, "session_id": record.id,
+        "entity_type": "ai_conversation", "entity_id": conversation.id,
+    }
+    if gift_request is None:
+        gift_request = create_gift_request(
+            **owner(record), conversation_id=conversation.id, input_method="text", status="processing",
+            budget_max=budget, structured_requirements=requirements,
+        )
+        db.session.flush()
+        track_event(EventType.GIFT_SEARCH_STARTED, **event_context, gift_request_id=gift_request.id,
+                    properties=properties, occurred_at=started_at)
+    else:
+        gift_request.budget_max = budget
+        gift_request.structured_requirements = requirements
+    if answer["status"] == "recommendations":
+        gift_request.status = "completed"
+        gift_request.completed_at = utc_now()
+        track_event(EventType.IDEAS_GENERATED, **event_context, gift_request_id=gift_request.id,
+                    properties={**properties, "recommendation_count": len(answer["recommendations"])})
+        return True
+    return False
+
+
+@assistant.post("/api/v1/assistant/feedback")
+def feedback():
+    body = request.get_json()
+    conversation_id = body.get("conversation_id")
+    rating = body.get("rating")
+    if (body.keys() != {"conversation_id", "rating"}
+            or type(conversation_id) is not int or not 1 <= conversation_id <= 2**31 - 1
+            or type(rating) is not int or not 1 <= rating <= 5):
+        return error("invalid_feedback", "Выберите оценку от 1 до 5.", 400)
+    record = current_session()
+    get_owned(AIConversation, conversation_id, **owner(record))
+    gift_request = chat_gift_request(record, conversation_id)
+    if not gift_request or gift_request.status != "completed":
+        return error("feedback_unavailable", "Оценка доступна после выдачи рекомендаций.", 409)
+
+    event_id = f"assistant-feedback-{gift_request.id}"
+    saved_rating = sa.select(AnalyticsEvent).where(
+        AnalyticsEvent.event_id == event_id, AnalyticsEvent.gift_request_id == gift_request.id,
+        AnalyticsEvent.event_type == EventType.FEEDBACK_SUBMITTED,
+    )
+    event = db.session.scalar(saved_rating)
+    if event is None:
+        try:
+            event = log_event(
+                EventType.FEEDBACK_SUBMITTED, event_id=event_id, user_id=record.user_id,
+                session_id=record.id, gift_request_id=gift_request.id,
+                entity_type="ai_conversation", entity_id=conversation_id,
+                properties={"source": "assistant", "rating": rating, "scale": 5},
+            )
+        except IntegrityError:
+            event = db.session.scalar(saved_rating)
+            if event is None:
+                raise
+    return jsonify(rating=event.properties["rating"])
+
+
 @assistant.post("/api/v1/assistant/chat")
 def chat():
     body = request.get_json()
@@ -173,6 +257,7 @@ def chat():
 
     # Release the DB connection while the local model and marketplaces are working.
     had_session = record is not None
+    started_at = utc_now()
     db.session.remove()
     model = current_app.extensions["assistant_model"]
     try:
@@ -214,6 +299,8 @@ def chat():
                   model_name=model.model[:100]),
     ])
     db.session.flush()
+    if track_chat_progress(record, conversation, history, answer, started_at):
+        answer["feedback_available"] = True
     answer["conversation_id"] = conversation.id
     db.session.commit()
     remember(record)

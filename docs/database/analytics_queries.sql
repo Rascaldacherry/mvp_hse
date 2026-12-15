@@ -6,6 +6,7 @@ WITH started AS (
     SELECT session_id, MIN(occurred_at) AS started_at
     FROM analytics_events
     WHERE event_type = 'gift_search_started' AND session_id IS NOT NULL
+      AND (entity_type IS NULL OR entity_type <> 'ai_conversation')
       AND occurred_at >= :period_start AND occurred_at < :period_end
     GROUP BY session_id
 ), converted AS (
@@ -77,6 +78,7 @@ WITH started AS (
     SELECT gift_request_id, session_id, MIN(occurred_at) AS started_at
     FROM analytics_events
     WHERE event_type = 'gift_search_started' AND gift_request_id IS NOT NULL AND session_id IS NOT NULL
+      AND (entity_type IS NULL OR entity_type <> 'ai_conversation')
       AND occurred_at >= :period_start AND occurred_at < :period_end
     GROUP BY gift_request_id, session_id
 ), generated AS (
@@ -108,6 +110,24 @@ SELECT COUNT(*) AS started, COUNT(generated_at) AS generated, COUNT(viewed_at) A
        COUNT(clicked_at) AS clicked, COUNT(checkout_at) AS purchase_intent,
        100.0 * COUNT(checkout_at) / NULLIF(COUNT(*), 0) AS end_to_end_pct
 FROM checkout;
+
+-- name: assistant_chat_funnel
+WITH started AS (
+    SELECT gift_request_id, MIN(occurred_at) AS started_at
+    FROM analytics_events
+    WHERE event_type = 'gift_search_started' AND entity_type = 'ai_conversation'
+      AND gift_request_id IS NOT NULL AND occurred_at >= :period_start AND occurred_at < :period_end
+    GROUP BY gift_request_id
+), generated AS (
+    SELECT DISTINCT s.gift_request_id
+    FROM started AS s
+    JOIN analytics_events AS e ON e.gift_request_id = s.gift_request_id
+    WHERE e.event_type = 'ideas_generated' AND e.entity_type = 'ai_conversation'
+      AND e.occurred_at >= s.started_at AND e.occurred_at < :period_end
+)
+SELECT COUNT(*) AS started, (SELECT COUNT(*) FROM generated) AS generated,
+       100.0 * (SELECT COUNT(*) FROM generated) / NULLIF(COUNT(*), 0) AS generation_pct
+FROM started;
 
 -- name: feature_usage
 SELECT event_type, COUNT(*) AS event_count, COUNT(DISTINCT user_id) AS users,

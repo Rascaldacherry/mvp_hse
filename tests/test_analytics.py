@@ -44,11 +44,12 @@ def test_ordered_funnel_and_deduplicated_ctrs(migrated_db):
     session = migrated_db.session
     user = User(email="ana@example.test", username="ana", created_at=DAY)
     user.set_password("analytics-test")
-    first, second = UserSession(user=user, started_at=DAY), UserSession(user=user, started_at=DAY)
-    session.add_all([first, second])
+    first, second, chat = (UserSession(user=user, started_at=DAY) for _ in range(3))
+    session.add_all([first, second, chat])
     session.flush()
     gift = create_gift_request(user_id=user.id, input_method="quiz")
     other_gift = create_gift_request(user_id=user.id, input_method="text")
+    chat_gift = create_gift_request(user_id=user.id, input_method="text")
     session.flush()
     for i, (kind, offset, actor, request, rec) in enumerate((
         ("marketplace_outbound_clicked", 1, first, gift, 1),
@@ -70,11 +71,19 @@ def test_ordered_funnel_and_deduplicated_ctrs(migrated_db):
             gift_request_id=request.id, occurred_at=DAY + timedelta(minutes=offset),
             entity_type="recommendation" if rec is not None else None, entity_id=rec,
         )
+    for kind, offset in [("gift_search_started", 2), ("ideas_generated", 4)]:
+        record_event(
+            event_id=f"chat-{kind}", event_type=kind, user_id=user.id, session_id=chat.id,
+            gift_request_id=chat_gift.id, occurred_at=DAY + timedelta(minutes=offset),
+            entity_type="ai_conversation", entity_id=1,
+        )
     session.commit()
     north_star = session.execute(MVP_REPORTS["north_star"], PERIOD).mappings().one()
     assert dict(north_star) == {"started_sessions": 2, "purchase_intent_sessions": 1, "north_star_pct": 50}
     funnel = session.execute(MVP_REPORTS["gift_funnel"], PERIOD).mappings().one()
     assert tuple(funnel.values()) == (2, 1, 1, 1, 1, 50)
+    chat_funnel = session.execute(MVP_REPORTS["assistant_chat_funnel"], PERIOD).mappings().one()
+    assert dict(chat_funnel) == {"started": 1, "generated": 1, "generation_pct": 100}
     ctr = session.execute(MVP_REPORTS["recommendation_ctr"], PERIOD).mappings().one()
     assert ctr["views"] == 3 and ctr["clicked_views"] == 1
     assert float(ctr["ctr_pct"]) == pytest.approx(100 / 3)

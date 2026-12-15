@@ -173,6 +173,18 @@ textarea:focus-visible { outline: none; }
 .offer h3 { margin: 6px 0; line-height: 1.25; }
 .offer .actions { flex-wrap: wrap; }
 .offer-price { font-size: 21px; font-weight: 900; }
+.feedback { margin-top: 16px; }
+.feedback > p { font-weight: 700; }
+.feedback-stars { display: flex; flex-wrap: wrap; gap: 4px; }
+.feedback-stars button {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    color: var(--rust);
+    font-size: 26px;
+}
+.feedback-stars button:hover:enabled { background: var(--paper); }
+.feedback-status { color: var(--muted); }
 select, input { padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: white; max-width: 100%; margin-bottom: 10px; }
 dialog { width: min(400px, 92vw); border-radius: 24px; padding: 26px; border: 1px solid var(--line); background: var(--paper); color: inherit; }
 dialog::backdrop { background: #30291f60; }

@@ -77,6 +77,10 @@ Invoke-RestMethod -Uri $uri -Method Post -WebSession $chat -ContentType 'applica
 - В `AIConversation` и `AIMessage` сохраняются реплики, в том числе названия выбранных
   товаров и обоснования. Полный ответ поиска и вызовы функций в БД не записываются.
   Перезагрузка страницы открывает новый диалог. Регистрации и списка истории в этом чате нет.
+- Первая выдача рекомендаций в диалоге возвращает `feedback_available: true`.
+  `POST /api/v1/assistant/feedback` принимает `conversation_id` и целую оценку
+  `rating` от 1 до 5. Оценку сохраняет владелец диалога после первой выдачи.
+  Повторная отправка возвращает сохранённое значение `rating`.
 
 Ответ содержит `status`, `message`, `conversation_id`, `recommendations`, `search_attempts`
 и `failed_marketplaces`. При HTTP 200 возможны `clarification`, `recommendations` и `empty`.

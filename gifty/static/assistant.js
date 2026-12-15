@@ -57,6 +57,39 @@ function renderPick(parent, {product, reason}) {
     link.rel = "noopener noreferrer";
 }
 
+function renderFeedback(parent, id) {
+    const section = append(parent, "div", "", "feedback");
+    const title = "Насколько полезна подборка?";
+    append(section, "p", title);
+    const stars = append(section, "div", "", "feedback-stars");
+    stars.setAttribute("role", "group");
+    stars.setAttribute("aria-label", title);
+    const status = append(section, "small", "", "feedback-status");
+    status.setAttribute("role", "status");
+    const buttons = [];
+
+    for (let rating = 1; rating <= 5; rating++) {
+        const button = append(stars, "button", "☆");
+        button.type = "button";
+        button.setAttribute("aria-label", `Оценить на ${rating} из 5`);
+        button.onclick = async () => {
+            buttons.forEach(star => { star.disabled = true; });
+            status.textContent = "Сохраняем оценку…";
+            try {
+                const saved = await request("feedback", {conversation_id: id, rating});
+                buttons.forEach((star, index) => {
+                    if (index < saved.rating) star.textContent = "★";
+                });
+                status.textContent = `Спасибо! Оценка ${saved.rating} из 5 сохранена.`;
+            } catch (error) {
+                buttons.forEach(star => { star.disabled = false; });
+                status.textContent = error.message;
+            }
+        };
+        buttons.push(button);
+    }
+}
+
 function renderAnswer(answer) {
     const block = append(messages, "div", "", "answer");
     append(block, "p", answer.message);
@@ -65,6 +98,7 @@ function renderAnswer(answer) {
         const names = answer.failed_marketplaces.map(name => shops[name]);
         append(block, "small", "Часть запросов завершилась ошибкой (" + names.join(", ") + ").");
     }
+    if (answer.feedback_available) renderFeedback(block, answer.conversation_id);
     messages.scrollTop = block.offsetTop - 12;
 }
 

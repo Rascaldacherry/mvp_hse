@@ -4,10 +4,12 @@ from datetime import date
 import pytest
 import sqlalchemy as sa
 
+from gifty.analytics import EventType
 from gifty.assistant.model import ModelError
 from gifty.assistant.tools import MAX_ATTEMPTS, QUESTIONS
 from gifty.models import (
-    AIConversation, AIMessage, Interest, Recipient, RecipientInterest, RecipientPreference, User, UserSettings,
+    AIConversation, AIMessage, AnalyticsEvent, GiftRequest, Interest, Recipient, RecipientInterest,
+    RecipientPreference, User, UserSettings,
 )
 from gifty.product_search.contracts import ProductResult, ProviderError
 from gifty.product_search.service import ProductSearchService
@@ -15,6 +17,7 @@ from gifty.product_search.service import ProductSearchService
 
 CHAT = "/api/v1/assistant/chat"
 SESSION = "/api/v1/assistant/session"
+FEEDBACK = "/api/v1/assistant/feedback"
 SEARCH = {
     "queries": ["акварель", "набор красок"], "marketplaces": ["wb", "ozon"],
     "budget_min": 10000, "budget_max": 200000, "characteristics": ["акварель"],
@@ -165,6 +168,73 @@ def test_chat_searches_after_unknown_interests_with_latest_budget(assistant):
     assert [tool["function"]["name"] for tool in requests[2]["tools"]] == ["search_products"]
     assert requests[3]["response_format"]["json_schema"]["name"] == "search_products"
     assert requests[5]["response_format"]["json_schema"]["name"] == "select_products"
+
+
+def test_chat_records_start_and_first_recommendations_for_hypothesis(assistant, migrated_db):
+    client, providers, replies, _ = assistant
+    providers["wb"].items = [product()]
+    replies.append(call("ask_question", topic="interests"))
+    first = client.post(CHAT, json={"message": "Что подарить папе на Новый год, бюджет 5000?"}).json
+    assert first["status"] == "clarification"
+    lookup = sa.select(AnalyticsEvent).order_by(AnalyticsEvent.id)
+    started = migrated_db.session.scalars(lookup).one()
+    assert started.event_type == EventType.GIFT_SEARCH_STARTED
+    assert started.properties == {"source": "assistant", "budget_max_kopecks": 500000}
+
+    replies.extend([call("search_products", **SEARCH), selection(),
+                    call("search_products", **SEARCH), selection()])
+    for message in ["не знаю", "поищи ещё"]:
+        response = client.post(CHAT, json={"conversation_id": first["conversation_id"], "message": message})
+        assert response.json["status"] == "recommendations"
+
+    started, generated = migrated_db.session.scalars(lookup).all()
+    assert generated.event_type == EventType.IDEAS_GENERATED
+    assert generated.gift_request_id == started.gift_request_id
+    assert generated.session_id == started.session_id
+    assert generated.entity_type == started.entity_type == "ai_conversation"
+    assert generated.entity_id == started.entity_id == first["conversation_id"]
+    assert generated.occurred_at >= started.occurred_at
+    assert generated.properties == {"source": "assistant", "budget_max_kopecks": 500000,
+                                    "interests_unknown": True, "recommendation_count": 1}
+    gift_request = migrated_db.session.get(GiftRequest, generated.gift_request_id)
+    assert gift_request.conversation_id == first["conversation_id"]
+    assert gift_request.guest_session_id == generated.session_id
+    assert gift_request.status == "completed"
+    assert gift_request.prompt is None
+
+
+def test_guest_can_rate_first_recommendations_once(assistant, migrated_db, database_app):
+    client, providers, replies, _ = assistant
+    providers["wb"].items = [product()]
+    replies.append(call("ask_question", topic="interests"))
+    first = client.post(CHAT, json={"message": "Сестре на день рождения"}).json
+    payload = {"conversation_id": first["conversation_id"], "rating": 4}
+    assert not first.get("feedback_available")
+    assert client.post(FEEDBACK, json=payload).status_code == 409
+    for invalid in [0, 6, True, "4"]:
+        assert client.post(FEEDBACK, json={**payload, "rating": invalid}).status_code == 400
+    replies.append(call("ask_question", topic="occasion"))
+    other_guest = database_app.test_client()
+    assert other_guest.post(CHAT, json={"message": "Подарок коллеге"}).status_code == 200
+    assert other_guest.post(FEEDBACK, json=payload).status_code == 404
+
+    replies.extend([call("search_products", **SEARCH), selection(),
+                    call("search_products", **SEARCH), selection()])
+    followup = {"conversation_id": first["conversation_id"], "message": "Рисует акварелью, до 2000 ₽"}
+    answer = client.post(CHAT, json=followup).json
+    assert answer["feedback_available"] is True
+    response = client.post(FEEDBACK, json=payload)
+    assert response.status_code == 200 and response.json == {"rating": 4}
+    assert client.post(FEEDBACK, json={**payload, "rating": 2}).json == {"rating": 4}
+    assert not client.post(CHAT, json={**followup, "message": "Покажи ещё идеи"}).json.get("feedback_available")
+
+    event = migrated_db.session.scalars(sa.select(AnalyticsEvent).where(
+        AnalyticsEvent.event_type == EventType.FEEDBACK_SUBMITTED,
+    )).one()
+    assert event.entity_type == "ai_conversation" and event.entity_id == first["conversation_id"]
+    assert event.properties == {"source": "assistant", "rating": 4, "scale": 5}
+    gift_request = migrated_db.session.get(GiftRequest, event.gift_request_id)
+    assert gift_request.guest_session_id == event.session_id
 
 
 @pytest.mark.parametrize("bad_pick", [
