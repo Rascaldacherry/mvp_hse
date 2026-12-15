@@ -60,6 +60,8 @@ def assistant(migrated_db, database_app, monkeypatch):
         reply = replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
+        if "choices" in reply:
+            return reply
         return {"choices": [{"message": {"tool_calls": [reply]}, "finish_reason": "tool_calls"}]}
 
     monkeypatch.setattr(app.extensions["assistant_model"], "complete", complete)
@@ -113,6 +115,56 @@ def test_guest_clarification_real_contract_and_grounding(assistant, migrated_db,
     assert output["results"][0]["marketplaces"]["ozon"]["status"] == "error"
     saved = migrated_db.session.get(AIConversation, first["conversation_id"])
     assert len(saved.messages) == 4 and REASON in saved.messages[-1].content
+
+
+@pytest.mark.parametrize(("message", "model_limit"), [
+    ("что подарить папе на новый год бюджет 5000", None),
+    ("Подбери до 5 000 ₽", 5000),
+    ("Бюджет 3000–5000 рублей", 2_000_000),
+    ("Бюджет 5 тыс. рублей", None),
+])
+def test_chat_enforces_user_budget_ceiling(assistant, message, model_limit):
+    client, providers, replies, requests = assistant
+    expected = product("2", price=500000)
+    providers["wb"].items = [product("1", title="Мужской костюм", price=1907000), expected]
+    search = dict(SEARCH, budget_min=None, budget_max=model_limit, characteristics=[])
+    replies.extend([call("search_products", **search), selection()])
+
+    answer = client.post(CHAT, json={"message": message})
+
+    assert answer.status_code == 200
+    assert answer.json["recommendations"][0]["product"] == expected.to_dict()
+    assert "500000" in requests[0]["messages"][0]["content"]
+
+
+def test_chat_searches_after_unknown_interests_with_latest_budget(assistant):
+    client, providers, replies, requests = assistant
+    expected = product("3", price=480000)
+    providers["wb"].items = [product("1", price=1907000), product("2", price=500001), expected]
+    replies.extend([call("ask_question", topic="style"), call("ask_question", topic="interests")])
+    first = client.post(CHAT, json={"message": "Что подарить папе на Новый год, бюджет 7000?"}).json
+    body = {"conversation_id": first["conversation_id"]}
+    clarification = client.post(CHAT, json={**body, "message": "Очень дорого, это больше 5000."})
+    assert clarification.json["message"] == QUESTIONS["interests"]
+    search = dict(SEARCH, budget_min=None, budget_max=None, characteristics=[])
+    replies.extend([
+        {"choices": [{"message": {"content": "Какой возраст папы?"}, "finish_reason": "length"}]},
+        {"choices": [{"message": {"content": json.dumps(search)}, "finish_reason": "stop"}]},
+        {"choices": [{"message": {"content": "Вот подходящий подарок."}, "finish_reason": "stop"}]},
+        {"choices": [{
+            "message": {"content": json.dumps({"items": [{"id": "p1", "reason": REASON}]})},
+            "finish_reason": "stop",
+        }]},
+    ])
+
+    answer = client.post(CHAT, json={**body, "message": "Не знаю."})
+
+    assert answer.status_code == 200
+    assert answer.json["recommendations"][0]["product"] == expected.to_dict()
+    assert answer.json["conversation_id"] == first["conversation_id"]
+    assert [tool["function"]["name"] for tool in requests[2]["tools"]] == ["search_products"]
+    assert requests[3]["response_format"]["json_schema"]["name"] == "search_products"
+    assert requests[5]["response_format"]["json_schema"]["name"] == "select_products"
 
 
 @pytest.mark.parametrize("bad_pick", [

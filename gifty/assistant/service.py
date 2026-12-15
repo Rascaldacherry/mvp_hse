@@ -3,7 +3,10 @@ import re
 
 from ..product_search.contracts import InvalidSearch
 from .model import ModelError
-from .tools import MAX_ATTEMPTS, MAX_PICKS, QUESTIONS, ProductSearchTool, question_tool, search_tool, selection_tool
+from .tools import (
+    MAX_ATTEMPTS, MAX_PICKS, QUESTIONS, ProductSearchTool, budget_ceiling, question_tool, search_tool,
+    selection_tool, skips_question,
+)
 
 
 INSTRUCTIONS = """
@@ -60,8 +63,15 @@ def select_products(items, products):
 
 
 def respond(model, service, limit, history, profile):
-    search = ProductSearchTool(service, limit)
-    question = question_tool(history, profile)
+    budget_cap = budget_ceiling(history)
+    search = ProductSearchTool(service, limit, budget_cap)
+    skip = skips_question(history)
+    question = None if skip else question_tool(history, profile, budget_cap)
+    instructions = INSTRUCTIONS
+    if budget_cap is not None:
+        instructions += f"\nВерхняя граница бюджета пользователя уже определена: {budget_cap} копеек.\n"
+    if skip:
+        instructions += "\n«Не знаю» пропускает уточнение. Продолжи подбор по известным сведениям.\n"
     messages = []
     if profile:
         messages.append({"role": "user", "content": "Профиль получателя (JSON) " +
@@ -78,11 +88,16 @@ def respond(model, service, limit, history, profile):
             tools.append(search_tool(service.providers))
         if not tools:
             break
-        call, args = model.call(INSTRUCTIONS, messages, tools)
+        try:
+            call, args = model.call(instructions, messages, tools)
+        except ModelError as exc:
+            if not skip or len(tools) != 1 or str(exc) != "invalid_model_response":
+                raise
+            call, args = model.call_structured(instructions, messages, tools[0])
         name = call["function"]["name"]
         if name == "ask_question":
             topic = args["topic"]
-            if topic not in question["parameters"]["properties"]["topic"]["enum"]:
+            if not question or topic not in question["parameters"]["properties"]["topic"]["enum"]:
                 raise ModelError("invalid_model_response")
             return result(search, "clarification", QUESTIONS[topic])
         try:

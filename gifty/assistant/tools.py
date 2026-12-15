@@ -1,6 +1,7 @@
 import re
 
 from ..product_search.contracts import InvalidSearch, MAX_QUERIES, parse_search
+from ..product_search.providers.common import rubles_to_minor
 
 
 MAX_ATTEMPTS = 3
@@ -20,6 +21,59 @@ QUESTIONS = {
     "currency": "Какой бюджет заложить в рублях? Площадки показывают рублёвые цены.",
     "marketplace": "Выбранная площадка сейчас не подключена. Проверить доступные магазины?",
 }
+FOREIGN_CURRENCY = re.compile(r"[$€£]|\b(?:usd|eur|gbp|доллар\w*|евро)\b")
+THOUSANDS = r"(?:тыс(?:яч[аи]?)?|[кk])\b\.?"
+AMOUNT = rf"[0-9]+(?:[ \xa0\u202f][0-9]{{3}})*(?:[.,][0-9]{{1,2}})?(?:\s*{THOUSANDS})?"
+AMOUNT_END = (
+    r"(?!\w|[.,:][0-9]|\s+(?:[0-9]|лет\b|год\w*\b|дн\w*\b|час\w*\b|штук\b|"
+    r"января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря))"
+)
+BUDGET_CEILING = re.compile(
+    rf"\b(?:бюджет\b\s*[:=–—-]?\s*(?:до\s+|максимум\s+)?|"
+    rf"(?:до|дешевле|максимум|в\s+пределах|не\s+(?:дороже|больше|выше))\s+)"
+    rf"(?P<amount>{AMOUNT})(?:\s*[-–—]\s*(?P<range_end>{AMOUNT}))?{AMOUNT_END}"
+)
+OVER_BUDGET = re.compile(rf"\b(?:больше|выше|дороже)\s+(?P<amount>{AMOUNT}){AMOUNT_END}")
+NO_BUDGET_LIMIT = re.compile(r"\b(?:бюджет\s+не\s+ограничен|без\s+лимита|сними\s+лимит)\b")
+UNKNOWN_ANSWER = re.compile(r"(?:не\s+знаю|без\s+понятия|не\s+уверен[а]?|затрудняюсь\s+ответить)")
+
+
+def skips_question(history):
+    if len(history) < 2:
+        return False
+    previous, latest = history[-2:]
+    return (
+        previous["role"] == "assistant" and latest["role"] == "user"
+        and previous["content"] in QUESTIONS.values()
+        and UNKNOWN_ANSWER.fullmatch(latest["content"].casefold().strip(" \t\r\n.!?…")) is not None
+    )
+
+
+def budget_ceiling(history):
+    """Read an explicit ruble ceiling from the latest relevant user message."""
+    for index in range(len(history) - 1, -1, -1):
+        entry = history[index]
+        if entry["role"] != "user":
+            continue
+        text = entry["content"].casefold()
+        if FOREIGN_CURRENCY.search(text) or NO_BUDGET_LIMIT.search(text):
+            return None
+        match = next(reversed(list(BUDGET_CEILING.finditer(text))), None)
+        if not match and re.search(r"дорог[а-я]*\b", text):
+            match = OVER_BUDGET.search(text)
+        if match:
+            amount = match.groupdict().get("range_end") or match.group("amount")
+        elif index and history[index - 1]["content"] == QUESTIONS["budget"] and re.fullmatch(
+            rf"\s*{AMOUNT}\s*(?:₽|руб\w*\.?)?\s*[.!]?\s*", text
+        ):
+            amount = re.match(AMOUNT, text.strip()).group()
+        else:
+            continue
+        amount, thousands = re.subn(rf"\s*{THOUSANDS}$", "", amount)
+        minor = rubles_to_minor(amount)
+        if minor is not None:
+            return minor * (1000 if thousands else 1)
+    return None
 
 
 def object_schema(properties):
@@ -46,18 +100,20 @@ def search_tool(marketplaces):
     })
 
 
-def question_tool(history, profile):
+def question_tool(history, profile, budget_cap=None):
     asked = {entry["content"] for entry in history if entry["role"] == "assistant"}
     details = " ".join(entry["content"] for entry in history if entry["role"] == "user").casefold()
     rubles = re.search(r"\d\s*(?:₽|руб|тыс)", details)
-    foreign_currency = re.search(r"[$€]|\b(?:usd|eur|доллар\w*|евро)\b", details)
+    foreign_currency = FOREIGN_CURRENCY.search(details)
     known = {
         "recipient": profile.get("relationship_type"),
         "age": profile.get("age_category") or profile.get("age") is not None
                or re.search(r"\d\s*(?:лет|год|года)\b", details),
         "interests": profile.get("interests"),
-        "budget": rubles or foreign_currency or profile.get("preferred_budget_max") is not None,
-        "currency": rubles or (not foreign_currency and profile.get("preferred_budget_currency", "RUB") == "RUB"),
+        "budget": budget_cap is not None or rubles or foreign_currency
+                  or profile.get("preferred_budget_max") is not None,
+        "currency": budget_cap is not None or rubles
+                    or (not foreign_currency and profile.get("preferred_budget_currency", "RUB") == "RUB"),
     }
     topics = [key for key, question in QUESTIONS.items() if not known.get(key) and question not in asked]
     if topics:
@@ -95,9 +151,10 @@ def matches(product, minimum, maximum, characteristics):
 class ProductSearchTool:
     """One user turn. Only this registry can supply facts for the final cards."""
 
-    def __init__(self, service, limit):
+    def __init__(self, service, limit, budget_cap=None):
         self.service = service
         self.limit = limit
+        self.budget_cap = budget_cap
         self.attempts = 0
         self.products = {}
         self.references = {}
@@ -111,6 +168,8 @@ class ProductSearchTool:
                               available_marketplaces=self.service.providers)
         if any(re.search(r"@|://|www\.|(?:\d[ ()+-]*){10}", query, re.IGNORECASE) for query in search.queries):
             raise InvalidSearch("Используй только названия товаров без контактов, ссылок и длинных номеров.")
+        if self.budget_cap is not None:
+            budget_max = self.budget_cap
         if any(value is not None and (type(value) is not int or value < 0)
                for value in (budget_min, budget_max)):
             raise InvalidSearch("Бюджет задаётся целыми неотрицательными копейками или null.")

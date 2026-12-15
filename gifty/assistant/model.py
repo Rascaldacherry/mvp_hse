@@ -1,5 +1,6 @@
 import json
 from http.client import HTTPConnection, HTTPException
+from uuid import uuid4
 
 
 class ModelError(Exception):
@@ -27,13 +28,18 @@ class LocalModel:
         finally:
             connection.close()
 
-    def call(self, instructions, messages, tools):
-        response = self.complete({
+    def request_payload(self, instructions, messages):
+        return {
             "model": self.model,
             "messages": [{"role": "system", "content": instructions}, *messages],
+            "temperature": 0.2, "max_tokens": 700,
+        }
+
+    def call(self, instructions, messages, tools):
+        response = self.complete({
+            **self.request_payload(instructions, messages),
             "tools": [{"type": "function", "function": tool} for tool in tools],
             "tool_choice": "required", "parallel_tool_calls": False,
-            "temperature": 0.2, "max_tokens": 700,
         })
         try:
             choice = response["choices"][0]
@@ -51,3 +57,29 @@ class LocalModel:
         if not schema or not isinstance(arguments, dict) or arguments.keys() != schema["properties"].keys():
             raise ModelError("invalid_model_response")
         return call, arguments
+
+    def call_structured(self, instructions, messages, tool):
+        """Recover one prescribed action when the model returned prose."""
+        name = tool["name"]
+        schema = tool["parameters"]
+        instructions += f"\nВерни JSON с аргументами функции {name}. {tool['description']}\n"
+        response = self.complete({
+            **self.request_payload(instructions, messages),
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": name, "strict": True, "schema": schema},
+            },
+        })
+        try:
+            choice = response["choices"][0]
+            if choice["finish_reason"] != "stop":
+                raise ModelError("invalid_model_response")
+            arguments = json.loads(choice["message"]["content"])
+        except (KeyError, IndexError, TypeError, ValueError, RecursionError):
+            raise ModelError("invalid_model_response") from None
+        if not isinstance(arguments, dict) or arguments.keys() != schema["properties"].keys():
+            raise ModelError("invalid_model_response")
+        return {
+            "id": f"call_{uuid4().hex}", "type": "function",
+            "function": {"name": name, "arguments": json.dumps(arguments, ensure_ascii=False)},
+        }, arguments
