@@ -31,6 +31,7 @@ function shuffleQuest(values){
  return copy
 }
 function questArt(n){
+ if(Number(n)>=3)return `<img class="quest-extra" src="quest-${upcomingQuests[Number(n)-3][3]}.jpg" alt="">`
  return `<span aria-hidden="true" class="quest-art art-${n}"></span>`
 }
 function questPreview(n){
@@ -43,13 +44,16 @@ function questSetup(game){
  const places=hidingPlaces.map(([name],n)=>[n,name])
  return ['Создать квест',`<div id="story-preview">${questPreview(c.story)}</div><form id="quest-form">
  <label>Имя получателя<input name="recipient" maxlength="40" placeholder="Например, Саша" value="${escapeText(c.recipient||'')}"></label>
- <div class="quest-pair">${select('Сюжет','story',questStories.map(([name],n)=>[n,name]))}
+ <div class="quest-pair">${select('Сюжет','story',questStories.map(([name],n)=>[n,name+(n>=3?' · '+upcomingQuests[n-3][2]+' токенов':'')]))}
  ${select('Повод','occasion',['День рождения','Новый год','Годовщина','В знак благодарности','Просто так'].map((v,n)=>[n,v]))}
  ${select('Длина маршрута','length',[3,5,7].map(n=>[n,n+' '+(n===3?'загадки':'загадок')]))}
  ${select('Сложность','level',[[0,'Простые загадки'],[1,'Нужно подумать']])}</div>
  <fieldset class="quest-places"><legend>Где можно спрятать записки?</legend>
  ${places.map(([n,name])=>`<label><input type="checkbox" name="place" value="${n}" ${game.places.includes(n)?'checked':''}>${name}</label>`).join('')}</fieldset>
  ${select('Где будет сам подарок?','finish',[['auto','Выбрать случайно'],...places])}
+ ${extendedAccess()?`<details class="custom-clues"><summary>Свои загадки для тайников</summary>
+ <p>Оставьте поле пустым, чтобы использовать загадку Гифти.</p>
+ ${places.map(([n,name])=>`<label>${name}<input name="clue${n}" maxlength="240" value="${escapeText(c['clue'+n]||'')}" placeholder="${escapeText(hidingPlaces[n][1])}"></label>`).join('')}</details>`:'<p><a class="shop-link" href="#plans">Свои загадки с расширенным доступом ↗</a></p>'}
  <label>Финальное послание<textarea name="message" maxlength="350" rows="2" placeholder="Что хочется сказать в момент вручения?">${escapeText(c.message||'')}</textarea></label>
  <p role="alert" id="quest-error"></p>
  ${row(submit('Сгенерировать квест')+button('Назад','quest:intro'))}</form>`]
@@ -66,17 +70,18 @@ function buildQuest(game){
  game.route=route
  game.notes=route.map((id,n)=>[
   n===0?(name?name+', ':'')+story[1]:'',
-  tasks[n],hidingPlaces[id][c.level==='1'?3:1]
+  tasks[n],(extendedAccess()&&c['clue'+id]?.trim())||hidingPlaces[id][c.level==='1'?3:1]
  ].filter(Boolean).join('\n\n'))
  game.notes.push([name?name+'!':'',greetings[c.occasion],c.message.trim()||'Все загадки разгаданы. Этот подарок для тебя!'].filter(Boolean).join(' '))
  game.mode='plan'
 }
-function submitQuest(form){
+async function submitQuest(form){
  const game=currentQuest(),data=new FormData(form)
  const c=Object.fromEntries(data),places=data.getAll('place').map(Number)
  const error=$('#quest-error')
  if(places.length<Number(c.length)){error.textContent='Выберите ещё тайники или сократите маршрут.';return}
  if(c.finish!=='auto'&&!places.includes(Number(c.finish))){error.textContent='Отметьте финальный тайник в списке доступных мест.';return}
+ if(Number(c.story)>=3&&!await payForQuest(c.story))return
  delete game.draftStory
  game.config=c
  game.places=places
@@ -103,7 +108,7 @@ function questPlan(g){
 }
 function questPlayer(g){
  const n=g.step,total=g.route.length
- if(n===total)return ['Подарок найден!',`${questArt(3)}<article class="quest-letter">${escapeText(g.notes[n])}</article>${row(button('К сюрпризам','quest:intro')+button('Сыграть снова','quest:play'))}`]
+ if(n===total)return ['Подарок найден!',`<span class="quest-art art-3"></span><article class="quest-letter">${escapeText(g.notes[n])}</article>${row(button('К сюрпризам','quest:intro')+button('Сыграть снова','quest:play'))}`]
  const right=g.route[n]
  return [questStories[g.config.story][0],`<b>Загадка ${n+1} из ${total}</b><progress max="${total}" value="${n+1}"></progress>
  <article class="quest-letter">${questArt(g.config.story)}${escapeText(g.notes[n])}</article>
@@ -112,7 +117,7 @@ function questPlayer(g){
  '<h2>Куда идти?</h2>'+row(g.answers.map(id=>button(hidingPlaces[id][0],'answer:'+id)).join(''))+
  '<p id="quest-feedback" role="status"></p><details><summary>Нужна подсказка?</summary><p>'+hidingPlaces[right][2]+'</p></details>'}`]
 }
-function questAction(action,id){
+async function questAction(action,id){
  const g=currentQuest()
  if(action==='answer'){
   if(id!==g.route[g.step]){$('#quest-feedback').textContent='Попробуй ещё раз или открой подсказку.';return}
@@ -128,12 +133,39 @@ function questAction(action,id){
   return
  }else if(action==='again'){
   if(!confirm('Создать новый маршрут и заменить тексты записок?'))return
+  if(Number(g.config.story)>=3&&!await payForQuest(g.config.story))return
   buildQuest(g)
  }else{
   if(action==='intro')delete g.draftStory
   g.mode=action
  }
  render()
+}
+// The first three stories stay free. A new premium route uses one credit or its listed price.
+const upcomingQuests=[
+ ['Часы, которые пошли назад','Стрелки бегут вспять. Расшифруйте записки из будущего и узнайте, в какую минуту исчез подарок.',100,'clock'],
+ ['Остров двух капитанов','Два капитана меняются ролями и выполняют задания вместе. Найдите сокровище до заката!',200,'island'],
+ ['Ключ от лунного замка','Пройдите испытания лунного замка, произнесите заклинание и откройте последнюю дверь.',300,'moon']
+]
+const premiumTasks=[
+ ['Переведи воображаемые стрелки на час назад.','Назови вчерашний день недели.','Сделай три шага назад, глядя под ноги.','Прочитай своё имя задом наперёд.','Покажи час, когда ты просыпаешься.','Вспомни самый смешной момент прошлой недели.','Отсчитай десять секунд без часов.'],
+ ['Выберите двух капитанов. Один ищет, другой читает.','Придумайте название кораблю.','Вместе изобразите волну.','Поменяйтесь ролями и приветствуйте команду.','Один капитан показывает направление жестом, второй ищет.','Придумайте общий пиратский пароль.','Сложите ладони домиком и поднимите парус.'],
+ ['Выбери символ ключа — звезду или луну.','Придумай волшебное слово для первой двери.','Найди самый светлый предмет вокруг.','Изобрази лунную походку.','Назови три вещи, которые взял бы на Луну.','Загадай желание про себя.','Подними воображаемый ключ и поверни его трижды.']
+]
+upcomingQuests.forEach(([title,text],i)=>questStories.push([title,text,premiumTasks[i]]))
+async function payForQuest(story){
+ if(!state.profile){alert('Войдите в профиль, чтобы создать расширенный квест.');return false}
+ const [title,,cost,key]=upcomingQuests[Number(story)-3]
+ const amount=member().quests?'1 подарочный квест':cost+' токенов'
+ return confirm('Создать маршрут «'+title+'»? Будет списано — '+amount+'.')&&await membershipAction('quest',key)
+}
+function questPreviews(){
+ return `<h2 class="upcoming-title">Расширенные сценарии</h2>
+ <div class="story-grid">${upcomingQuests.map(([title,text,cost,art],n)=>`
+ <div class="quest-preview">
+ <div class="preview-art"><img src="quest-${art}.jpg" width="800" height="800" loading="lazy" alt=""><span>Расширенный</span></div>
+ <div class="story-copy"><b>${title}</b><span>${text}</span><strong>${cost} токенов</strong>${button(state.profile?(member().quests?'Использовать подарок':'Создать квест'):'Войти',state.profile?'story:'+(n+3):'go:account','primary')}</div>
+ </div>`).join('')}</div>`
 }
 function surprisePage(){
  const g=currentQuest()
@@ -144,11 +176,12 @@ function surprisePage(){
  <h2>Какой квест устроим?</h2>
  <p>Выберите историю и спрячьте подарок. Гифти подготовит от 3 до 7 загадок и финальную открытку.</p>
  ${g.route.length?row(button('Мой квест · '+questStories[g.config.story][0],'quest:plan','primary')):''}
- <div class="story-grid">${questStories.map(([title,text],n)=>`
+ <div class="story-grid">${questStories.slice(0,3).map(([title,text],n)=>`
  <button class="story-choice" data-action="story:${n}">${questArt(n)}
  <span class="story-copy"><b>${title}</b><span>${text}</span><strong>Создать квест →</strong></span></button>`).join('')}</div>
- <p>Бесплатно · Можно играть на телефоне или распечатать записки.</p>
- <small>Квест хранится до обновления страницы.</small></div>`]
+ <p>Готовые загадки бесплатно · Можно играть на телефоне или распечатать записки.</p>
+ <small>Квест хранится до обновления страницы.</small>
+ ${questPreviews()}</div>`]
 
 }
 

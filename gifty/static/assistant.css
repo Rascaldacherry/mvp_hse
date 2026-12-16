@@ -235,3 +235,14 @@ dialog input { display: block; width: 100%; margin-top: 4px; }
     #examples button, .send { transition: transform .18s, background-color .18s, box-shadow .18s; }
     #examples button:hover, .send:enabled:hover { transform: translateY(-2px); }
 }
+
+.profile-strip { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 16px; }
+.profile-strip .personal { overflow-wrap: anywhere; font-weight: 700; }
+.profile-strip em { font-style: normal; }
+.profile-strip .balance { padding: 5px 12px; background: #faebcd; color: #203d39; border-radius: 20px; white-space: nowrap; }
+@media (max-width: 580px) { .profile-strip .personal { width: 100%; } }
+.account a { color: var(--rust); font-weight: 800; }
+
+.smart-link { align-self:center; color:#235847; background:#e6efe2; border-radius:18px; padding:7px 14px; margin-top:12px; text-align:center; font-size:14px; font-weight:700; }
+.smart-link:hover { text-decoration:underline; }
+.started .smart-link { display:none; }

@@ -85,15 +85,85 @@ def test_demo_payments(database_app, migrated_db):
     assert post("demo/complete", key=key).status_code == 200
     profile = post("register", **fields).json["profile"]
     uid = profile["id"]
-    assert profile["workspace"]["tokens"] == 5
-    assert post("demo/tokens", owner=uid, count=10, version=0).json["balance"] == 15
+    assert profile["workspace"]["tokens"] == 5000
+    assert not profile["extended"]
+    assert post("workspace", owner=uid, version=0, workspace=profile["workspace"] | {"extended": True}).status_code == 400
+    assert post("demo/tokens", owner=uid, count=1000, version=0).json["balance"] == 6000
     assert post("demo/tokens", owner=uid, count=10, version=0).status_code == 409
     assert post("demo/tokens", owner=uid, count=1, version=1).status_code == 400
     assert post("workspace", owner=uid, version=1,
-                workspace=profile["workspace"] | {"tokens": 1000}).status_code == 400
+                workspace=profile["workspace"] | {"tokens": 6001}).status_code == 400
+    assert post("workspace", owner=uid, version=1,
+                workspace=profile["workspace"] | {"tokens": 5999}).status_code == 200
+    updated = client.get("/api/session").json["profile"]
+    assert not updated["extended"] and updated["workspace"]["tokens"] == 5999
     assert post("demo/promote", owner=uid, item="flowers-1").status_code == 200
     assert post("demo/promote", owner=uid, item="flowers-1").status_code == 409
     dashboard = client.get("/api/demo").json
     assert "flowers-1" in dashboard["promotions"]
     assert dashboard["sales"] == {"flowers": 8580, "cakes": 2790}
     assert dashboard["rate"] == 10
+
+
+def test_legacy_welcome_credit(database_app, migrated_db):
+    from gifty.extensions import db
+
+    client = database_app.test_client()
+    headers = {"X-Gifty": "1"}
+    profile = client.post("/api/register", headers=headers, json=dict(
+        email="legacy@example.test", password="Pass1234", name="Аня",
+        age="28", gender="woman", city="Москва", role="user")).json["profile"]
+    with database_app.app_context():
+        user = db.session.get(User, profile["id"])
+        user.workspace = profile["workspace"] | {"tokens": 14, "wish": ["Книга"]}
+        db.session.commit()
+    for _ in range(2):
+        data = client.get("/api/session").json["profile"]["workspace"]
+        assert data["tokens"] == 5009 and data["wish"] == ["Книга"]
+    data["tokens"] -= 1
+    assert client.post("/api/workspace", headers=headers, json=dict(
+        owner=profile["id"], version=0, workspace=data)).status_code == 200
+    assert client.get("/api/session").json["profile"]["workspace"] == data
+
+
+def test_personal_calendar_workspace(database_app, migrated_db):
+    client = database_app.test_client()
+    headers = {"X-Gifty": "1"}
+    profile = client.post("/api/register", headers=headers, json=dict(
+        email="dates@example.test", password="Pass1234", name="Аня",
+        age="28", gender="woman", city="Москва", role="user")).json["profile"]
+    event = dict(id="p" + "a" * 32, title="Мама", date="1992-02-29", annual=True, birthday=True)
+
+    def save(events):
+        return client.post("/api/workspace", headers=headers, json=dict(
+            owner=profile["id"], version=0, workspace=profile["workspace"] | {"events": events}))
+
+    for invalid in [[event, event], [event | {"date": "2025-02-29"}], [event | {"id": "0101"}],
+                    [event | {"annual": 1}], [event | {"title": " "}]]:
+        assert save(invalid).status_code == 400
+    assert save([event]).status_code == 200
+    assert client.get("/api/session").json["profile"]["workspace"]["events"] == [event]
+    client.post("/api/logout", json={}, headers=headers)
+    assert client.get("/api/session").json["profile"] is None
+
+
+def test_external_wishlist_links(database_app, migrated_db):
+    client = database_app.test_client()
+    headers = {"X-Gifty": "1"}
+    profile = client.post("/api/register", headers=headers, json=dict(
+        email="wish@example.test", password="Pass1234", name="Аня",
+        age="28", gender="woman", city="Москва", role="user")).json["profile"]
+
+    def save(wishes, version=0):
+        return client.post("/api/workspace", headers=headers, json=dict(
+            owner=profile["id"], version=version, workspace=profile["workspace"] | {"wish": wishes}))
+
+    for invalid in ["javascript:alert(1)", "https://name:pass@example.org", "data:text/html,test",
+                    "https://example.org/" + "a" * 4096, None, "https://bad port.ru"]:
+        assert save([dict(title="Подарок", url=invalid)]).status_code == 400
+    wishes = ["Книга", dict(title="Кружка", url="https://podarkus.ru/list/" + "a" * 150),
+              dict(title="", url="https://shop.example/gift?item=2&color=red#details")]
+    assert save(wishes).status_code == 200
+    assert client.get("/api/session").json["profile"]["workspace"]["wish"] == wishes
+    assert save(["Книга"], 1).status_code == 200
+    assert client.get("/api/session").json["profile"]["workspace"]["wish"] == ["Книга"]

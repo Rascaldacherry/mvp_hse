@@ -1,5 +1,7 @@
 """Demo settlement and promotion events. No payment gateway or real money."""
 import json
+from copy import deepcopy
+from secrets import compare_digest, token_urlsafe
 import re
 from datetime import timedelta
 from pathlib import Path
@@ -9,13 +11,13 @@ from flask import jsonify, request
 from sqlalchemy.exc import IntegrityError
 
 from .analytics import EventType, track_event
-from .auth import accounts, current_session
+from .auth import accounts, current_session, settlement_workspace
 from .extensions import db
+from .membership import PACKS, PLANS, SPECIALS, apply_action, membership_view, wish_id
 from .models import AnalyticsEvent, User, UserSession
 from .types import utc_now
 
 PRICES = json.loads(Path(__file__).with_name("demo_prices.json").read_text("utf8"))
-PACKS = {10: 149, 30: 349, 100: 899}
 AD = "demo_promotion"
 RATE = 10
 
@@ -38,7 +40,7 @@ def dashboard():
         for event in db.session.scalars(delivered):
             for shop, amount in event.properties["goods"].items():
                 sales[shop] = sales.get(shop, 0) + amount
-    return jsonify(promotions=promotions, sales=sales, rate=RATE)
+    return jsonify(promotions=promotions, sales=sales, rate=RATE, plans=PLANS, specials=SPECIALS, packs=PACKS)
 
 
 @accounts.post("/api/demo/<action>")
@@ -55,20 +57,37 @@ def simulate(action):
     if data.get("owner") != uid or (not user and action not in ("order", "complete")):
         return jsonify(error="Обновите страницу и войдите в свой аккаунт."), 401
     result = {}
-    if action == "tokens":
-        count = data.get("count")
-        if type(count) is not int or count not in PACKS:
-            return jsonify(error="Выберите пакет."), 400
+    if action in ("tokens", "plan", "renew", "special", "share", "unshare", "peek", "quest", "memory", "watch"):
         version = user.workspace_version or 0
-        workspace = dict(user.workspace or dict(cart=[], wish=[], saved=[], history=[], tokens=10))
-        workspace["tokens"] += count
-        if data.get("version") != version or not db.session.execute(db.update(User).where(
+        if data.get("version") != version:
+            return jsonify(error="Профиль изменился. Обновите страницу."), 409
+        workspace = settlement_workspace(user)
+        try:
+            if action == "watch":
+                account = workspace["membership"]
+                key = data.get("key")
+                if (not isinstance(key, str) or key not in PRICES or not membership_view(workspace)["extended"]
+                        or account.get("plan") not in ("experienced", "master")):
+                    raise ValueError("Отслеживание недоступно.")
+                watched = account.setdefault("watched", {})
+                if key in watched:
+                    del watched[key]
+                else:
+                    watched[key] = PRICES[key][1]
+            else:
+                apply_action(workspace, action, {"key": "", **data})
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        if not db.session.execute(db.update(User).where(
             User.id == uid, User.workspace_version == user.workspace_version
         ).values(workspace=workspace, workspace_version=version+1)).rowcount:
-            return jsonify(error="Баланс изменился. Обновите страницу."), 409
-        track_event(EventType.TOKENS_PURCHASED, user_id=uid,
-                    properties=dict(demo=True, count=count, rubles=PACKS[count]))
-        result = dict(balance=workspace["tokens"], version=version+1)
+            return jsonify(error="Профиль изменился. Обновите страницу."), 409
+        if action in ("plan", "tokens", "special", "renew", "peek", "quest"):
+            entry = workspace["membership"]["log"][0]
+            track_event(EventType.TOKENS_PURCHASED if entry["amount"] > 0 else "membership_operation",
+                        user_id=uid, properties=dict(demo=True, action=action, count=entry["amount"], rubles=entry["rubles"]))
+        benefits = membership_view(workspace)
+        result = dict(extended=benefits["extended"], membership=benefits, balance=workspace["tokens"], version=version+1)
     elif action == "promote":
         if user.role != "seller":
             return jsonify(error="Только для продавцов."), 403
@@ -118,3 +137,45 @@ def simulate(action):
         if action != "complete":
             return jsonify(error="Операция уже выполнена."), 409
     return jsonify(result)
+
+
+@accounts.post("/api/shared-wishes")
+def shared_wishes():
+    request.max_content_length = 2048
+    if not request.is_json or request.headers.get("X-Gifty") != "1":
+        return jsonify(error="Проверьте запрос."), 400
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or type(data.get("owner")) is not int or not 0 < data["owner"] < 2**63:
+        return jsonify(error="Проверьте ссылку."), 400
+    user = db.session.get(User, data["owner"])
+    workspace = deepcopy(user.workspace or {}) if user and user.is_active else {}
+    account = workspace.get("membership", {})
+    token = data.get("share")
+    if not isinstance(token, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{32}", token) or not compare_digest(
+            token, account.get("share", "")):
+        return jsonify(error="Ссылка на вишлист недоступна."), 404
+    session = current_session()
+    if session and session.user_id == user.id:
+        return jsonify(error="Это ваш список. Откройте раздел «Вишлисты»."), 403
+    items = {wish_id(item): item for item in workspace["wish"]}
+    reservations = account.setdefault("reservations", {})
+    result = {}
+    if "item" in data:
+        key = data["item"]
+        if not isinstance(key, str) or key not in items:
+            return jsonify(error="Желание уже удалено."), 404
+        if data.get("cancel"):
+            if key not in reservations or data["cancel"] != reservations[key]["receipt"]:
+                return jsonify(error="Бронь может снять только даритель."), 403
+            del reservations[key]
+        else:
+            if key in reservations:
+                return jsonify(error="Этот подарок уже выбран. Обновите список."), 409
+            result["receipt"] = token_urlsafe(24)
+            reservations[key] = dict(receipt=result["receipt"], secret=data.get("secret") is True)
+        if not db.session.execute(db.update(User).where(
+            User.id == user.id, User.workspace_version == user.workspace_version
+        ).values(workspace=workspace, workspace_version=(user.workspace_version or 0)+1)).rowcount:
+            return jsonify(error="Список изменился. Обновите страницу."), 409
+        db.session.commit()
+    return jsonify(items=[dict(key=k, wish=v, booked=k in reservations) for k, v in items.items()], **result)

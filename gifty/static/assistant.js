@@ -180,3 +180,31 @@ document.querySelector("#logout")?.addEventListener("click", async () => {
         statusLine.textContent = error.message;
     }
 });
+
+
+const greeting = document.querySelector("#greeting");
+if (greeting) {
+    const variants = [
+        "я рад тебя видеть!", "как здорово, что ты здесь!", "рад нашей встрече!",
+        "приятно снова тебя видеть!", "здорово, что мы снова вместе!",
+    ];
+    let next = 0;
+    try {
+        next = Number(sessionStorage.getItem("gifty-greeting")) % variants.length || 0;
+    } catch {}
+    let visible = false;
+    function welcome() {
+        if (document.body.classList.contains("started")) return;
+        greeting.textContent = variants[next];
+        next = (next + 1) % variants.length;
+        try { sessionStorage.setItem("gifty-greeting", String(next)); } catch {}
+    }
+    if (window.parent === window) {
+        welcome();
+    } else {
+        new IntersectionObserver(([entry]) => {
+            if (entry.isIntersecting && !visible) welcome();
+            visible = entry.isIntersecting;
+        }).observe(document.body);
+    }
+}

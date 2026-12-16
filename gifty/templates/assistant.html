@@ -57,8 +57,15 @@
             <button type="button" class="coffee" data-example="Друг переехал в новую квартиру и увлёкся приготовлением кофе. Что подарить на новоселье до 4 000 ₽?"><span>Другу<small>на новоселье</small></span></button>
             <button type="button" class="paint" data-example="Ищу подарок коллеге на Тайного Санту до 1 500 ₽. Знаю, что она любит рисовать."><span>Коллеге<small>на Тайного Санту</small></span></button>
         </div>
+        <a class="smart-link" href="{{ url_for('accounts.room') }}#smart" target="_top">✦ Умный поиск · Собрать подарок в рамках бюджета</a>
         <div class="account">
-            {% if user %}
+            {% if signed_in_room %}
+            <div class="profile-strip">
+                <span class="personal"><em>{{ user.first_name or user.username }}</em>, <span id="greeting">я рад тебя видеть!</span></span>
+                <a href="{{ url_for('accounts.room') }}#account" target="_top">Мой профиль</a>
+                <a class="balance" href="{{ url_for('accounts.room') }}#tokens" target="_top">Осталось токенов · <span id="token-count">{{ balance }}</span></a>
+            </div>
+            {% elif user %}
             <button type="button" id="logout">Выйти из чата</button>
             {% else %}
             <button type="button" id="login">Войти в чат</button> для выбора сохранённого получателя

@@ -128,7 +128,53 @@ for(const [id,label,x,y,w,h] of [...tabs,['about','Что мы умеем?',86.7
  connect(a,a)
  if(!photo)connect($('nav a[href="#'+id+'"]'),a)
 }
+const greeting=$('.invitation')
+const aiSpot=links.get('ai')
+const greetingsFromGifty=[
+ 'Давай вместе придумаем подарок!',
+ 'Кого хочешь порадовать сегодня?',
+ 'Поищем подарок с историей?',
+ 'Есть идея? Давай её обсудим!'
+]
+let phrase=0,nextGreeting,endGreeting,fadeGreeting,waveTimer
+function hideGreeting(fade=false){
+ clearTimeout(endGreeting)
+ clearTimeout(fadeGreeting)
+ clearTimeout(waveTimer)
+ room.classList.remove('greeting')
+ if(fade&&!reduced&&!greeting.hidden){
+  greeting.classList.add('leaving')
+  fadeGreeting=setTimeout(()=>hideGreeting(),450)
+ }else{
+  greeting.hidden=true
+  greeting.classList.remove('leaving')
+ }
+}
+function greetVisitor(){
+ clearTimeout(nextGreeting)
+ hideGreeting()
+ if(main.hidden||document.hidden)return
+ nextGreeting=setTimeout(greetVisitor,30000+Math.floor(Math.random()*10001))
+ if(busy||welcome.open)return
+ greeting.querySelector('span').textContent=greetingsFromGifty[phrase%greetingsFromGifty.length]
+ greeting.hidden=false
+ if(!phrase&&main.scrollWidth>main.clientWidth)main.scrollLeft=greeting.offsetLeft-main.clientWidth/2
+ phrase++
+ room.classList.add('greeting')
+ waveTimer=setTimeout(()=>room.classList.remove('greeting'),2800)
+ endGreeting=setTimeout(()=>hideGreeting(true),7000)
+}
+greeting.querySelector('button').onclick=()=>hideGreeting(true)
+greeting.onclick=e=>{
+ if(e.target.closest('button'))return
+ e.preventDefault()
+ hideGreeting()
+ aiSpot.click()
+}
+window.addEventListener('hashchange',greetVisitor)
+document.addEventListener('visibilitychange',greetVisitor)
 main.scrollLeft=(main.scrollWidth-main.clientWidth)*.31
+greetVisitor()
 main.onpointerdown=()=>$('.hint').hidden=true
 const person=$('#person')
 syncProfile()
