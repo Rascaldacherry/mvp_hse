@@ -341,3 +341,71 @@ def test_validation_and_untrusted_model_output(assistant, migrated_db):
         assert client.post(CHAT, json={"message": "Привет"}).status_code == status
     assert not migrated_db.session.scalar(sa.select(AIMessage))
     assert not providers["wb"].calls
+
+
+def test_room_identity_is_used_for_chat_and_expires_on_logout(assistant, migrated_db):
+    client, _, replies, _ = assistant
+    headers = {"X-Gifty": "1"}
+    fields = dict(email="room@example.test", password="test-password", name="Аня",
+                  age="28", gender="woman", city="Москва", role="user")
+    profile = client.post("/api/register", headers=headers, json=fields).json["profile"]
+    for url in ("/assistant", "/assistant?embedded=1"):
+        page = client.get(url).text
+        assert "<h1>Кого сегодня <em>порадуем?</em></h1>" in page
+        footer = page.split('class="profile-strip"')[1]
+        assert "<em>Аня</em>" in footer and "я рад тебя видеть!" in footer
+        assert 'id="token-count">5000</span>' in footer
+        assert 'id="login"' not in page and 'id="logout"' not in page
+    assert client.delete(SESSION, json={}).status_code == 409
+    assert client.post(SESSION, json={}).status_code == 409
+    replies.append(call("ask_question", topic="interests"))
+    first = client.post(CHAT, json={"message": "Сестре на день рождения"}).json
+    cid = first["conversation_id"]
+    assert migrated_db.session.get(AIConversation, cid).user_id == profile["id"]
+    with client.session_transaction() as browser:
+        assert "assistant" not in browser
+    client.post("/api/logout", headers=headers, json={})
+    assert 'id="login"' in client.get("/assistant?embedded=1").text
+    assert client.post(CHAT, json={"conversation_id": cid, "message": "Рисование"}).status_code == 404
+    credentials = {"email": fields["email"], "password": fields["password"]}
+    assert client.post("/api/login", headers=headers, json=credentials).status_code == 200
+    assert "<em>Аня</em>" in client.get("/assistant").text
+
+
+def test_extended_set_advice(assistant, migrated_db):
+    client, _, replies, requests = assistant
+    url = "/api/v1/assistant/compare"
+    data = {"options": ["Чай и свеча", "Кофе и кружка"], "wishes": "Мама любит чай"}
+    assert client.post(url, json=data).status_code == 403
+    headers = {"X-Gifty": "1"}
+    profile = client.post("/api/register", headers=headers, json=dict(
+        email="sets@example.test", password="test-password", name="Аня",
+        age="28", gender="woman", city="Москва", role="user")).json["profile"]
+    assert client.post(url, json=data).status_code == 403
+    client.post("/api/demo/plan", headers=headers, json=dict(owner=profile["id"], key="detail", version=0))
+    assert client.post(url, json=data | {"options": ["x"] * 4}).status_code == 400
+    assert not requests
+    result = dict(choice=1, reason="Любит чай", card="Тёплых вечеров!")
+    replies.extend([call("choose_set", **result), call("choose_set", **(result | {"choice": 3})),
+                    ModelError("model_unavailable")])
+    answer = client.post(url, json=data).json
+    assert answer["balance"] == 5900 and all(answer[k] == v for k, v in result.items())
+    assert client.post(url, json=data).status_code == 502
+    assert client.post(url, json=data).status_code == 503
+    client.post("/api/logout", json={}, headers=headers)
+    assert client.post(url, json=data).status_code == 403
+
+
+def test_studio_debits_only_on_success(assistant, migrated_db):
+    client, _, replies, _ = assistant
+    url = "/api/v1/assistant/create"
+    data = {"kind": "greeting", "text": "Для друга"}
+    assert client.post(url, json=data).status_code == 403
+    client.post("/api/register", headers={"X-Gifty": "1"}, json=dict(
+        email="creative@example.test", password="test-password", name="Аня",
+        age="28", gender="woman", city="Москва", role="user"))
+    assert client.post(url, json=data | {"kind": "concierge"}).status_code == 403
+    replies.extend([ModelError("model_unavailable"), call("create_present", text="С праздником!")])
+    assert client.post(url, json=data).status_code == 503
+    assert client.post(url, json=data).json["balance"] == 4950
+    assert client.get("/api/session").json["profile"]["workspace"]["tokens"] == 4950

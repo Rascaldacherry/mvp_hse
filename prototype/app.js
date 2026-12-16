@@ -33,6 +33,7 @@ const tabs=[
  ['sellers','Продавцы',14.3,30.5,10,14,'M3 9l2-6h14l2 6q0 5-6 2-3 3-6 0-6 3-6-2Z M5 13v8h14v-8 M10 21v-6h4v6']
 ]
 $('nav').innerHTML=[0,4,5,3,6,7,2,1].map(i=>tabs[i]).map(([id,label,,,,,path])=>`<a href="#${id}"><svg viewBox="0 0 24 24"><path d="${path}"/></svg>${label}</a>`).join('')
+$('nav a[href="#ai"]').innerHTML=guideIcon+'<span>Подобрать с Гифти</span>'
 const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}}
 $('nav').insertAdjacentHTML('afterbegin','<a href="#about">Что мы умеем?</a>')
 $('nav a[href="#santa"]').insertAdjacentHTML('beforebegin','<a href="#calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 15h2m4 0h2"/></svg>Календарь</a>')
@@ -41,7 +42,12 @@ let localMail=false,accountMode='',notice='',pendingEmail='',writes=Promise.reso
 function loadWorkspace(profile){
  if(state?.profile?.id!==profile?.id){
   $('#chat-panel iframe').removeAttribute('src')
+  if(state&&q.holiday){q={};step=0}
+  smartFilters=null
   offers.clear()
+ }else if(profile&&state.profile.name!==profile.name){
+  const name=$('#chat-panel iframe').contentDocument?.querySelector('.personal em')
+  if(name)name.textContent=profile.name
  }
  if(state?.profile?.id!==profile?.id||state?.profile?.city!==profile?.city){
   resetCheckout()
@@ -50,8 +56,9 @@ function loadWorkspace(profile){
   if(profile?.city&&!city)geoMessage='В вашем городе пока нет демомагазинов. Показываем все города.'
  }
  storageKey='gifty-local:'+(profile?.id??'guest')
+ loadExchange()
  const local=profile?.workspace??read(storageKey,{})
- state={cart:[],wish:[],history:[],tokens:10,...local,profile}
+ state={cart:[],wish:[],events:[],history:[],tokens:profile?5000:10,...local,profile}
  state.cart=state.cart.filter(id=>ideas.some(i=>i.id===id&&i.local))
  saved=new Set(local.saved||[])
  if(profile&&!profile.workspace&&localStorage.getItem(storageKey))persist()
@@ -86,6 +93,7 @@ async function authenticate(action,data){
   if(action==='edit')notice='Данные сохранены.'
   if(action==='verify')notice='Почта подтверждена.'
   loadWorkspace(result.profile)
+  if(action==="session")openHoliday()
   checkHolidays()
   await refreshCommerce().catch(()=>{})
   register=false
@@ -121,7 +129,9 @@ function persist(){
    keepalive:JSON.stringify(workspace).length<12000,body:JSON.stringify({owner:profile.id,version:profile.version,workspace})
   })
   if(!response.ok)throw Error()
-  profile.version=(await response.json()).version
+  const result=await response.json()
+  profile.version=result.version
+  profile.membership=result.membership
   localStorage.removeItem(key)
  }).catch(()=>{alert('Не удалось сохранить изменения. Проверьте подключение и обновите страницу.');return false})
  return writes
@@ -136,8 +146,8 @@ const interests='Для души|Полезное|ЗОЖ|Геймеру|Необ
 const budgets=[[0,1000],[1000,2000],[2000,3000],[3000,4000],[4000,5000],[5000,10000],[10001,Infinity]]
 const times=['До 3 дней','3–5 дней','5–7 дней','1–2 недели','Больше двух недель']
 const ranges=()=>q.person===13?[[0,0],[1,3],[4,6],[7,10],[11,14],[15,17]]:[[18,24],[25,34],[35,44],[45,54],[55,64],[65,120]]
-const occasions=()=>[...new Set(['День рождения','Новый год',...([1,3,5,7,9,11,16].includes(q.person)?[]:['8 Марта']),...([0,2,4,6,8,10,15,17].includes(q.person)?[]:['23 Февраля']),'Юбилей','Просто так',...(q.holiday?[holidayById(q.holiday).occasion]:[])])]
-let q={},step=0,randomIdea,draw=[],revealed=-1,register=false
+const occasions=()=>[...new Set(['День рождения','Новый год',...([1,3,5,7,9,11,16].includes(q.person)?[]:['8 Марта']),...([0,2,4,6,8,10,15,17].includes(q.person)?[]:['23 Февраля']),'Юбилей','Просто так',...(holidayById(q.holiday)?[holidayById(q.holiday).occasion]:[])])]
+let q={},step=0,randomIdea,register=false
 const choices=(list,key)=>row(list.map((s,i)=>button(s,key+':'+i,q[key]===i?'on':'')).join(''))
 const price=n=>n.toLocaleString('ru-RU')+' ₽'
 const rangeLabel=([a,b])=>a===0?'До 1 года':a===65?'65 и старше':a+'–'+b
@@ -163,13 +173,13 @@ function quiz(){
  const maxDays=[3,5,7,14,Infinity][q.time]
  const eligible=products.filter(i=>i.child===(q.person===13)&&(!i.child||i.minAge<=range[0])&&i.days<=maxDays)
  const matches=eligible.filter(i=>i.price>=q.low&&i.price<=q.high)
- const rank=i=>Number(i.tags.includes(q.interest))+Number(q.holiday&&q.occasion===holidayById(q.holiday).occasion&&holidayById(q.holiday).ids.includes(i.id)||false)
+ const rank=i=>Number(i.tags.includes(q.interest))+Number(q.holiday&&q.occasion===holidayById(q.holiday)?.occasion&&holidayById(q.holiday).ids.includes(i.id)||false)
  const nearby=i=>distances?.[i.shop]??Number(locationsByShop[i.shop][0]!==filters.city)
  matches.sort((a,b)=>rank(b)-rank(a)||nearby(a)-nearby(b))
  const sellers=[...new Map((matches.length?matches:eligible).map(i=>[i.shop,i])).values()]
  const budget=q.high===Infinity?'Больше 10 000 ₽':q.low?'От '+price(q.low)+' до '+price(q.high):'До '+price(q.high)
  body=`<p>${people[q.person]} · ${rangeLabel(range)} · ${q.occasion} · ${interests[q.interest]} · ${budget} · ${times[q.time]}</p>`
- body+=offers.view('quiz')
+ body+=guideResults()+offers.view('quiz')
  body+=matches.length?'<h2>Подарки от местных продавцов</h2>':'<p>По этим условиям товаров нет. Попробуйте изменить бюджет или срок.</p>'
  if(sellers.length)body+=row((matches.length?'Магазины в подборке':'Другие предложения в магазинах')+sellers.map(shopLink).join(''))
  if(matches.length)body+=grid(matches)
@@ -311,6 +321,7 @@ function itemPage(i){
  ${i.local?button(inCart?'Перейти в корзину':'В корзину',inCart?'go:cart':'cart:'+i.id,'primary'):'<p>Пример товара с маркетплейса. Покупка недоступна.</p>'}
  ${button(state.wish.includes(i.name)?'✓ В вишлисте':'+ В вишлист','wish:'+i.id)}
  ${button(saved.has(i.id)?'♥ В избранном':'♡ В избранное','save:'+i.id)}
+ ${i.local&&premiumPlan()?button(member().watched?.[i.id]?'Не отслеживать цену':'Следить за ценой','watch:'+i.id):''}
  ${receiving(i)}
  <small>Пример условий получения. Доступно тестовое оформление.</small></article></div>
  <div id="reviews" tabindex="-1"><h2>Отзывы · ${score(i)} из 5</h2><small>Отзывы и оценки вымышлены</small>
@@ -333,7 +344,52 @@ function productCard(i){
  ${row((i.local?button(state.cart.includes(i.id)?'Убрать из корзины':'В корзину','cart:'+i.id,'primary'):'')+
  button(state.wish.includes(i.name)?'✓ В вишлисте':'+ В вишлист','wish:'+i.id))}</div></article>`
 }
+function wishURL(value){
+ if(!value||/[\s\\\x00-\x1f\x7f]/.test(value))return null
+ try{
+  const url=new URL(/^https?:\/\//i.test(value)?value:'https://'+value)
+  if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.port==='0')return null
+  if(!url.hostname.includes('.')||url.hostname.split('.').some(part=>!part))return null
+  return url
+ }catch{return null}
+}
+function wishlist(){
+ return ['Мой вишлист',`<form class="wish-form">
+ <label>Что хочется получить?<input name="wish" maxlength="4096" placeholder="Например, керамическая кружка"></label>
+ <label>Ссылка на подарок или вишлист<input name="wishLink" type="text" inputmode="url" autocomplete="url" maxlength="4096" placeholder="https://example.com/gift/123" spellcheck="false"></label>
+ <small>Достаточно названия или ссылки. Можно добавить оба.</small>
+ <p role="alert" id="wish-error"></p>${submit('Добавить желание')}</form>
+ ${sharingPanel()}${state.wish.map(wishCard).join('')}${row(button('Каталог','go:catalog'))}`]
+}
+function addWish(data){
+ const error=$('#wish-error')
+ let title=data.wish.trim(),link=data.wishLink.trim()
+ if(!link&&(/^(?:https?:|www\.)/i.test(title)||(/^[^\s/]+\.[a-zа-яё]{2,}(?:[/?#]|$)/i.test(title)&&wishURL(title)))){link=title;title=''}
+ if(!title&&!link){error.textContent='Укажите название или вставьте ссылку.';return false}
+ if(title.length>100){error.textContent='Сократите название до 100 символов.';return false}
+ const url=wishURL(link)
+ if(link&&(!url||url.href.length>4096)){
+  error.textContent='Проверьте ссылку. Нужен адрес сайта HTTP или HTTPS длиной до 4 096 символов.'
+  return false
+ }
+ if(state.wish.some(item=>url?item.url===url.href:item===title)){
+  error.textContent='Это желание уже есть в списке.'
+  return false
+ }
+ state.wish.unshift(url?{url:url.href,title}:title)
+ return true
+}
 function wishCard(name,index){
+ if(typeof name==='object'){
+  const url=wishURL(name.url)
+  if(!url)return '<article>Ссылка недоступна '+button('Удалить','remove:'+index)+'</article>'
+  return `<article class="wish-link">
+   <a href="${escapeText(url.href)}" target="_blank" rel="noopener noreferrer">
+    <strong>${escapeText(name.title||url.hostname)}</strong>
+    <small>${escapeText(name.title?url.hostname:url.href)}</small>
+    <span>Открыть ссылку ↗</span>
+   </a>${button('Удалить','remove:'+index)}</article>`
+ }
  const product=ideas.find(i=>i.name===name)
  return product?productCard(product):'<article>'+escapeText(name)+' '+button('Удалить','remove:'+index)+'</article>'
 }
@@ -575,7 +631,7 @@ function account(){
  if(!p){
   if(accountMode==='forgot')return form('Восстановление пароля','<p>Укажите почту, с которой вы зарегистрировались.</p>'+mail(),'Получить код')
   if(accountMode==='reset')return form('Новый пароль','<p>Если аккаунт существует, мы отправили код. Он действует 15 минут.</p>'+mail(pendingEmail)+code+fresh,'Сохранить пароль',button('Запросить снова','mode:forgot')+back)
-  return form(register?'Регистрация':'Авторизация',(register?fields:'')+mail()+(register?fresh:pass('Пароль')+reveal),
+  return form(register?'Регистрация':'Авторизация',(register?'<p>Дарим 5 000 токенов при регистрации.</p>'+fields:'')+mail()+(register?fresh:pass('Пароль')+reveal),
    register?'Создать аккаунт':'Войти',button(register?'Уже есть профиль':'Регистрация','register')+(register?'':button('Забыли пароль?','mode:forgot')))
  }
  if(accountMode==='edit'){
@@ -590,13 +646,25 @@ function account(){
  }
  const controls='<p>'+escapeText(p.email)+(p.verified?' · Подтверждена':' · Не подтверждена')+'</p>'+
  row((p.verified?'':button('Подтвердить почту','mode:verify','primary'))+button('Редактировать профиль','mode:edit')+button('Сменить почту','mode:send')+button('Сменить пароль','mode:password'))
- return ['Мой профиль',`<p>${escapeText(p.name)} · ${escapeText(p.city||'')} · ${p.role==='seller'?'Продавец':'Пользователь'}</p>
- <p>Возраст — ${p.age??'не указан'}</p>${gender}<small>Персонаж в комнате меняется автоматически.</small>${error}`+controls+row(button('Выйти','logout'))+
- row(button('Избранное · '+saved.size,'go:saved')+button('Корзина · '+state.cart.length,'go:cart')+button('Мои заказы','go:orders'))+
- row('<strong>Токены · '+state.tokens+'</strong>'+button('Купить токены','go:tokens','primary')+(p.role==='seller'?button('Кабинет продавца','go:office'):''))+'<h2>История быстрого подбора</h2><small>Сохранена в профиле</small>'+state.history.map(h=>'<article>'+escapeText(h.text)+' — '+h.ids.map(find).filter(Boolean).map(i=>i.name).join(', ')+'</article>').join('')]
+ return ['Мой профиль',profileTabs()+error+`
+ <div class="profile-overview"><div class="identity">
+ <div class="identity-head"><span>${escapeText(Array.from(p.name.trim())[0]||'G')}</span>
+ <div><h2>${escapeText(p.name)}</h2>${escapeText(p.city||'')} · ${p.role==='seller'?'Продавец':'Пользователь'}</div></div>
+ <p>Возраст — ${p.age??'не указан'}</p>${gender}
+ </div>${wallet()}</div>
+ ${row(button('Избранное · '+saved.size,'go:saved')+button('Корзина · '+state.cart.length,'go:cart')+button('Мои заказы','go:orders')+(p.role==='seller'?button('Кабинет продавца','go:office'):''))}
+ ${perks()}${trackPrices()}
+ <article><h2>Настройки аккаунта</h2>${controls}${button('Выйти','logout')}</article>
+ <details class="profile-history"><summary>История быстрого подбора · ${state.history.length}</summary>
+ ${state.history.map(h=>'<article>'+escapeText(h.text)+' — '+h.ids.map(find).filter(Boolean).map(i=>i.name).join(', ')+'</article>').join('')||'<p>Здесь появятся ваши подборки.</p>'}</details>`]
 }
 const chatPanel=$('#chat-panel'), chatFrame=chatPanel.querySelector('iframe')
 const aiTabs=[...document.querySelectorAll('#ai-toolbar [role=tab]')]
+function syncChatBalance(){
+ const balance=chatFrame.contentDocument?.getElementById('token-count')
+ if(balance&&state.profile)balance.textContent=String(state.tokens)
+}
+chatFrame.addEventListener('load',syncChatBalance)
 function selectAssistantTab(tab){
  const chat=tab===aiTabs[0]
  for(const item of aiTabs){
@@ -607,6 +675,7 @@ function selectAssistantTab(tab){
  $('#new-chat').hidden=!chat
  panel.hidden=chat
  sheet.scrollTop=0
+ if(chat)syncChatBalance()
  if(chat&&!chatFrame.hasAttribute('src'))chatFrame.src='/assistant?embedded=1'
 }
 for(const tab of aiTabs){
@@ -626,24 +695,20 @@ function assistant(){
  <small>${offers.enabled?'Идеи из демокаталога и поиск товаров по площадкам.':'Демо-подбор по ключевым словам.'} Ссылка на профиль не открывается и не сохраняется.</small>
  <form><textarea required name="prompt" placeholder="Кому и что нравится?" maxlength="400">${offers.prompt()}</textarea>
  <label>Ссылка на профиль (необязательно)<input name="url" type="url" placeholder="https://…"></label>
- <label>Анализ<select name="mode"><option value="0">Базовый · 2 идеи</option><option value="1" ${state.tokens?'':'disabled'}>Расширенный · 5 идей за 1 токен</option></select></label>
+ <label>Анализ<select name="mode"><option value="0">Базовый · 2 идеи</option><option value="100" ${state.tokens>=100?'':'disabled'}>Расширенный · 5 идей за 100 токенов</option></select></label>
  ${offers.enabled?offers.fields(state.profile?.city):''}
  ${submit('Подобрать')} · Осталось токенов — ${state.tokens}</form>${button('Купить токены','go:tokens')}`+offers.view('ai')+(last?'<h2>Последняя подборка · демо</h2>'+escapeText(last.text)+cards(last.ids.map(find).filter(Boolean)):'')]
 }
-function santa(){
- return ['Тайный Санта',draw.length?'<p>Передавайте устройство по очереди. Нажмите своё имя, узнайте получателя и скройте его.</p>'+[...draw].sort().map(n=>row(button(escapeText(n),'show:'+draw.indexOf(n))+(revealed===draw.indexOf(n)?' → '+escapeText(draw[(revealed+1)%draw.length])+button('Скрыть','show:-1'):''))).join('')+button('Новая игра','new'):
- '<form><label>Имена участников, по одному в строке<textarea name="names" rows="5" required placeholder="Аня\nПетя\nКатя"></textarea></label>'+submit('Провести жеребьёвку')+'</form>']
-}
 const pages={
- calendar:calendarPage,
+ workshop:studioPage,smart:smartPage,calendar:calendarPage,
  ...Object.fromEntries(holidays.map(h=>['holiday-'+h.id,calendarPage])),
- tokens:tokenShop,office:sellerOffice,
+ plans:billingPage,tokens:billingPage,operations:billingPage,office:sellerOffice,
  ...Object.fromEntries(ideas.map(i=>['product-'+i.id,()=>itemPage(i)])),
  ...Object.fromEntries(shops.map(shop=>[shop.id,()=>storefront(shop)])),
  about:()=>['Что мы умеем?',[
   ['Подобрать подарок','Ответьте на пять вопросов о получателе, поводе, интересах, бюджете и сроке.','Пройти подбор','quiz'],
   ['Подсказать идеи в чате',authReady?'Расскажите Гифти, что любит человек. Он уточнит пожелания и поищет подарки на маркетплейсах.':'Подберите идеи по ключевым словам из каталога.','Поговорить с Гифти','ai'],
-  ['Сохранить желания','Соберите вишлист из товаров или добавьте свои мечты. Войдите, чтобы видеть список на других устройствах.','Мой вишлист','wish'],
+  ['Сохранить желания','Добавляйте товары из каталога, свои желания и ссылки с других сайтов. Войдите, чтобы видеть список на других устройствах.','Мой вишлист','wish'],
   ['Познакомить с продавцами','Посмотрите витрины местных мастерских и соберите корзину. Можно оформить тестовый заказ.','К продавцам','sellers'],
   ['Удивить квестом','Выберите сюжет и тайники. Гифти составит маршрут до подарка с загадками для телефона или печати.','Выбрать квест','surprise'],
   ['Сыграть в Тайного Санту','Проведите жеребьёвку для друзей, семьи или коллег.','Тайный Санта','santa']
@@ -652,30 +717,33 @@ const pages={
  catalog:()=>['Каталог идей',row(button('Подобрать по шагам','go:quiz')+button('Открыть случайный подарок','random','primary'))+(randomIdea?'<h2>Подарок наугад</h2>'+cards([randomIdea])+'<h2>Все идеи</h2>':'')+cards(ideas)],
  saved:()=>['Избранное',cards([...saved].map(find).filter(Boolean))+button('Каталог','go:catalog')],
  cart:cartPage,checkout:checkoutPage,orders:orderPage,
- wish:()=>['Мой вишлист','<form>'+input('Что хочется получить?','wish','maxlength="100"')+submit('Добавить желание')+'</form>'+state.wish.map(wishCard).join('')+row(button('Каталог','go:catalog'))],
+ shared:sharedPage,wish:wishlist,
  surprise:surprisePage
 }
 const page=()=>location.hash.slice(1)
 function render(keep=false){
  syncProfile()
 
- const id=page()
+ const id=page().startsWith('shared-')?'shared':page().startsWith('holiday-p')?'calendar':page()
  const withChat=id==='ai'&&authReady
  const enteringChat=withChat&&$('#ai-toolbar').hidden
  $('#ai-toolbar').hidden=!withChat
  sheet.classList.toggle('gifty-ai',withChat)
  if(!withChat){chatPanel.hidden=true;panel.hidden=false}
  const inCalendar=id==='calendar'||id.startsWith('holiday-')
+ sheet.classList.toggle('santa-page',id==='santa')
+ sheet.classList.toggle('profile-page',Boolean(state.profile)&&(['tokens','plans','operations'].includes(id)||(id==='account'&&!accountMode)))
  sheet.classList.toggle('market',(id==='surprise'&&currentQuest().mode==='intro')||inCalendar||(id==='quiz'&&step===5)||['cart','checkout','sellers'].includes(id)||id.startsWith('product-')||shops.some(shop=>shop.id===id))
  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.hash===location.hash||(inCalendar&&a.hash==='#calendar')||(a.hash==='#sellers'&&shops.some(shop=>shop.id===id))))
  const home=!Object.hasOwn(pages,id)
+ updateGuide(id,home)
  sheet.classList.toggle('entering',sheet.hidden&&!home)
  if(sheet.hidden!==home)sheet.hidden=home
  if($('main').hidden===home)$('main').hidden=!home
  if(home)return
  const y=keep?sheet.scrollTop:0
  const [title,content]=pages[id]()
- panel.innerHTML='<h1 id="heading">'+title+'</h1>'+content
+ panel.innerHTML='<h1 id="heading">'+title+'</h1>'+content+(sheet.classList.contains('profile-page')?'<dialog class="demo-dialog" id="purchase"></dialog>':'')
 
  if(withChat){
   panel.id='quick-panel'
@@ -689,20 +757,36 @@ function render(keep=false){
   if(!keep)panel.focus({preventScroll:true})
  }
  sheet.scrollTop=y
+ if(id==='ai')fillAssistantDraft()
 }
 const toggle=(list,v)=>list.includes(v)?list.splice(list.indexOf(v),1):list.push(v)
 panel.onclick=e=>{
  const action=e.target.closest('[data-action]')?.dataset.action
  if(!action)return
  const [key,value]=action.split(':'),i=Number(value)
+ if(key.startsWith('santa'))return santaAction(key,i,e.target)
  if(key.startsWith('cal'))return calendarAction(key,value)
  switch(key){
+ case 'compareSets':return compareSets()
  case 'story':currentQuest().draftStory=value;return questAction('setup')
+ case 'askGuide':return openGuide()
  case 'quest':return questAction(value)
  case 'answer':return questAction('answer',i)
- case 'pack':case 'promote':return confirmDemo(key,value)
+ case 'watch':return membershipAction('watch',value).then(ok=>{if(ok)render(true)})
+ case 'forget':return membershipAction('memory',value).then(ok=>{if(ok)render(true)})
+ case 'askContact':{
+  const person=member().contacts.find(p=>p.id===value)
+  assistantDraft='Подбери подарок. Получатель — '+person.name+'. Учти предпочтения и прошлые подарки: '+person.notes
+  location.hash='ai';return
+ }
+ case 'share':case 'unshare':case 'peek':case 'copyWish':case 'copyInvite':case 'refreshWishes':case 'intrigue':return sharingAction(key,value)
+ case 'reserve':case 'release':case 'reloadShared':return getShared(value,key==='release')
+ case 'offer':return selectOffer(value)
+ case 'cancelOffer':return $('#purchase').close()
+ case 'pay':return payOffer(value)
+ case 'promote':return confirmDemo(key,value)
  case 'cancelDemo':return $('.demo-dialog').close()
- case 'buyTokens':case 'buyAd':case 'completeOrder':case 'updateSales':return runCommerce(key,value)
+ case 'buyAd':case 'completeOrder':case 'updateSales':return runCommerce(key,value)
  case 'reviews':$('#reviews').focus({preventScroll:true});$('#reviews').scrollIntoView({block:'start'});return
  case 'zoom':$('#large-photo').showModal();return
  case 'unzoom':$('#large-photo').close();return
@@ -751,13 +835,13 @@ panel.onclick=e=>{
  case 'random':{
  const pool=ideas.filter(v=>v!==randomIdea)
  randomIdea=pool[Math.floor(Math.random()*pool.length)];break}
- case 'show':revealed=i;break
- case 'new':draw=[];revealed=-1;break
  }
  if(['save','cart','wish','remove'].includes(key))persist()
  render(['save','cart','wish','show','remove'].includes(key))
 }
 panel.onchange=e=>{
+ if(e.target.name==='kind'&&page()==='workshop')return changeCreative(e.target.form)
+ if(e.target.name==='eventType')return changeEventType(e.target.form)
  if(e.target.name==='story'&&page()==='surprise'){
   $('#story-preview').innerHTML=questPreview(e.target.value)
   return
@@ -783,7 +867,13 @@ panel.onchange=e=>{
 panel.onsubmit=e=>{
  e.preventDefault()
  const data=Object.fromEntries(new FormData(e.target))
+ if(e.target.id==='studio-form')return submitStudio(e.target,data)
+ if(e.target.id==='contact-form')return membershipAction('memory','add',data).then(ok=>{if(ok)render(true)})
+ if(e.target.id==='personal-date')return saveEvent(data)
  switch(page()){
+ case 'smart':
+  if(extendedAccess()){smartFilters=data;render();$('#set-results').scrollIntoView({block:'nearest'})}
+  return
  case 'surprise':return submitQuest(e.target)
  case 'checkout':return reviewOrder(e.target)
  case 'quiz':
@@ -804,7 +894,7 @@ panel.onsubmit=e=>{
  delete data.repeat
  if(accountMode==='verify')data.email=pendingEmail
  return authenticate(accountMode||(register?'register':'login'),data)
- case 'wish':if(data.wish.trim()&&!state.wish.includes(data.wish.trim()))state.wish.push(data.wish.trim());break
+ case 'wish':if(!addWish(data))return;break
  case 'ai':{
  const text=data.prompt.trim(),cost=Number(data.mode)
  if(!text||cost>state.tokens)return
@@ -818,22 +908,24 @@ panel.onsubmit=e=>{
  const score=v=>words.filter(w=>(v.name+' '+(v.intro||'')).toLowerCase().includes(w)).length*3+v.tags.filter(t=>tags[t].test(text.toLowerCase())).length
  const ids=ideas.filter(v=>v.child===/реб[её]н|малыш|детск/i.test(text)).sort((a,b)=>score(b)-score(a)).slice(0,cost?5:2).map(v=>v.id)
  state.tokens-=cost;state.history.unshift({text,ids});break}
- case 'santa':{
- const names=data.names.split('\n').map(s=>s.trim()).filter(Boolean)
- if(names.length<2||new Set(names).size!==names.length){alert('Нужно минимум два разных имени без повторов');return}
- for(let i=names.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[names[i],names[j]]=[names[j],names[i]]}
- draw=names;break}
+ case 'santa':return startSanta(e.target,data)
  }
  if(['wish','ai'].includes(page()))persist()
  render()
  if(page()==='ai')panel.querySelector('[data-offers]')?.scrollIntoView({block:'start'})
 }
 function openHoliday(){
- const h=holidayById(page().replace(/^holiday-/,''))
- if(h)selectHoliday(h)
+ if(page()==='calendar'||page().startsWith('holiday-')){
+  const h=page().startsWith('holiday-')&&holidayById(page().slice(8))
+  selectHoliday(h||agenda()[0],!h)
+ }
 }
 openHoliday()
+initGuide()
 window.onhashchange=()=>{
+ if(!page().startsWith('shared-'))sharedLink=''
+ if(page()==='wish'&&member().share&&!authBusy)authenticate('session')
+ if(page()!=='ai')assistantDraft=''
  openHoliday()
  if(!['checkout','cart'].includes(page()))draft={}
  if(page()!=='account'){accountMode='';register=false;notice=''}
